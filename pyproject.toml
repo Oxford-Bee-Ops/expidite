@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "expidite"
-version = "0.1.335"
+version = "0.1.336"
 description = "Python module to support using Raspberry Pi for scientific data collection"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -30,7 +30,7 @@ dependencies = [
     "numpy==2.5.5",
     "opencv-python-headless==5.1.0.95",
     "packaging==26.3",
-    "pandas==3.1.1",
+    "pandas==3.1.2",
     "psutil==7.2.2",
     "PyGithub==2.10.0",
     "PyYAML==6.0.4",
@@ -59,7 +59,7 @@ dev = [
     "pytest==9.2.0",
     "pytest-socket==0.8.1",
     "ruff==0.17.6",
-    "ty==0.0.110",
+    "ty==0.0.115",
     "types-psutil==7.2.2.20261122",
     "types-PyYAML==6.0.12.20261122",
 ]
