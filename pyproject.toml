@@ -207,6 +207,7 @@ strict_equality = true # Prohibit equality checks, identity checks, and containe
 warn_return_any = true # Prevent returning a value with type Any from a function declared with a non-Any return type.
 warn_unreachable = true # Prevent code inferred to be unreachable or redundant.
 warn_unused_ignores = true # Prevent unneeded # type: ignore comments.
+enable_error_code = ["exhaustive-match"] # Require match statements to handle every case.
 
 # These files/modules had exceptions prior to rules being enforced. Ignore temporarily until we can fix them.
 [[tool.mypy.overrides]]
