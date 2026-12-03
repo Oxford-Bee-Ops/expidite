@@ -54,7 +54,7 @@ dev = [
     "codespell==2.4.3",
     "deadcode==2.7.0",
     "mypy==2.4.1",
-    "pandas-stubs==3.1.0.261029",
+    "pandas-stubs==3.1.2.261202",
     "pyright==1.1.414",
     "pytest==9.2.0",
     "pytest-socket==0.8.1",
