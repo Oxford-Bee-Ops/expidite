@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -40,8 +41,8 @@ class DeviceCfg:
     # This field holds a function reference that when called return the instantiated DPtree objects for this
     # device.
     # This method can take optional arguments defined in dp_trees_create_kwargs.
-    dp_trees_create_method: Callable | None = None
-    dp_trees_create_kwargs: dict | None = None
+    dp_trees_create_method: Callable[..., Any] | None = None
+    dp_trees_create_kwargs: dict[str, Any] | None = None
 
     name: str = "default"
     device_id: str = "unknown"

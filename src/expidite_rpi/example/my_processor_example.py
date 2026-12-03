@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -47,7 +48,7 @@ class ExampleProcessor(DataProcessor):
 
         logger.debug(f"ExampleProcessor process_data:{input_data} for {__name__}")
 
-        output_data: list[dict] = []
+        output_data: list[dict[str, Any]] = []
         if len(input_data) > 0:
             for _ in input_data:
                 # Generate output to the primary datastream

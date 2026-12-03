@@ -362,12 +362,12 @@ def is_already_running(process_name: str) -> bool:
 # This function discards all lines and all parts of the line that don't match the module string
 # It builds up a set of the module strings, discarding duplicates
 ##############################################################################################################
-def check_running_processes(search_string: str = "core") -> set:
+def check_running_processes(search_string: str = "core") -> set[str]:
     if root_cfg.running_on_windows:
         logger.warning("check_running_processes not supported on Windows")
         return set()
 
-    processes = set()
+    processes: set[str] = set()
     for proc in psutil.process_iter():
         try:
             for line in proc.cmdline():

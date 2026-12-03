@@ -1,4 +1,4 @@
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from expidite_rpi.core import configuration as root_cfg
 from expidite_rpi.core.dp_config_objects import Stream
@@ -147,7 +147,7 @@ class DPtree:
         """
         return [node for node in self._nodes.values() if not isinstance(node, Sensor)]
 
-    def export(self) -> dict:
+    def export(self) -> dict[str, Any]:
         """Exports the tree structure as a dictionary.
 
         Returns:

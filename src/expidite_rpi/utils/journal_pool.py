@@ -3,6 +3,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from datetime import datetime
 from threading import RLock
+from typing import Any
 
 import pandas as pd
 
@@ -35,7 +36,7 @@ class JournalPool(ABC):
         return JournalPool._instance
 
     @abstractmethod
-    def add_rows(self, stream: Stream, data: list[dict], timestamp: datetime | None = None) -> None:
+    def add_rows(self, stream: Stream, data: list[dict[str, Any]], timestamp: datetime | None = None) -> None:
         """Add data rows as a list of dictionaries.
 
         The fields in each dictionary must match the DPtreeNodeCfg reqd_fields.
@@ -75,7 +76,7 @@ class CloudJournalPool(JournalPool):
         self._cj_pool: dict[str, CloudJournal] = {}
         self.jlock = RLock()
 
-    def add_rows(self, stream: Stream, data: list[dict], timestamp: datetime | None = None) -> None:
+    def add_rows(self, stream: Stream, data: list[dict[str, Any]], timestamp: datetime | None = None) -> None:
         """Add data to the appropriate CloudJournal, which will auto-sync to the cloud.
 
         All data MUST relate to the same DAY as timestamp.

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
 from types import TracebackType
-from typing import Self
+from typing import Any, Self
 
 import pandas as pd
 
@@ -246,7 +246,7 @@ class RpiEmulator:
         return pd.read_csv(file, skip_blank_lines=True)
 
     @staticmethod
-    def record_system_test_run(test_name: str, test_input: dict) -> None:
+    def record_system_test_run(test_name: str, test_input: dict[str, Any]) -> None:
         """Record the system test run to the cloud."""
         # The keys.env cloud_storage_account will be set to the system test account
         # We record this test run to an st journal in the storage account

@@ -1,6 +1,7 @@
 from pathlib import Path
 from queue import Queue
 from threading import Event, Lock, Timer
+from typing import Any
 
 import pandas as pd
 
@@ -22,7 +23,7 @@ class _CloudJournalManager:
 
     def __init__(self) -> None:
         super().__init__()
-        self._journals: dict[CloudJournal, Queue] = {}
+        self._journals: dict[CloudJournal, Queue[list[dict[Any, Any]]]] = {}
         self._journals_dict_lock = Lock()  # grab this lock when modifying the _journals dict
         self._stop_requested = Event()
         self._start_sync_timer()
@@ -62,7 +63,7 @@ class _CloudJournalManager:
             cc.shutdown()
         _CloudJournalManager._instance = None
 
-    def add(self, journal: "CloudJournal", data: list[dict]) -> None:
+    def add(self, journal: "CloudJournal", data: list[dict[Any, Any]]) -> None:
         """Add data to the local data queue.
 
         Parameters:
@@ -96,7 +97,7 @@ class _CloudJournalManager:
                 lj = Journal(journal.local_fname, reqd_columns=journal.reqd_columns)
                 empty = True
                 while not jqueue.empty():
-                    data_list_dict: list[dict] = jqueue.get()
+                    data_list_dict: list[dict[Any, Any]] = jqueue.get()
                     lj.add_rows(data_list_dict)
                     empty = False
 
@@ -146,7 +147,7 @@ class CloudJournal:
         self.cloud_container = cloud_container
         self.reqd_columns = reqd_columns
 
-    def download(self) -> list[dict]:
+    def download(self) -> list[dict[Any, Any]]:
         """Function to read a remote CSV file into a local journal."""
         # Originally implemented with DictReader, but switched to Pandas to get auto-detect of numeric types
         try:
@@ -168,11 +169,11 @@ class CloudJournal:
         """Stop the worker thread."""
         self.manager.stop()
 
-    def add_row(self, row: dict) -> None:
+    def add_row(self, row: dict[Any, Any]) -> None:
         """Add a row to the data list."""
         self.manager.add(self, [row])
 
-    def add_rows(self, rows: list[dict]) -> None:
+    def add_rows(self, rows: list[dict[Any, Any]]) -> None:
         """Add multiple rows to the data list."""
         self.manager.add(self, rows)
 
@@ -180,7 +181,7 @@ class CloudJournal:
         """Add multiple rows from a pandas dataframe."""
         self.add_rows(df.to_dict(orient="records"))
 
-    def get_data(self) -> list[dict]:
+    def get_data(self) -> list[dict[Any, Any]]:
         """Access the data list. This is returned as a copy."""
         return self._data.copy()
 

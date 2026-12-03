@@ -5,6 +5,7 @@ Used for local file storage.
 
 import os
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -76,7 +77,7 @@ class Journal:
         if self.fname.exists():
             os.remove(self.fname)
 
-    def add_row(self, row: dict) -> None:
+    def add_row(self, row: dict[Any, Any]) -> None:
         """Add a row to the data list."""
         # Add a new row to the dataframe
         self._data = pd.concat([self._data, pd.DataFrame([row])], ignore_index=True)
@@ -84,7 +85,7 @@ class Journal:
         if not self._cached:
             self.save()
 
-    def add_rows(self, rows: list[dict]) -> None:
+    def add_rows(self, rows: list[dict[Any, Any]]) -> None:
         """Add multiple rows to the data list."""
         if not rows:
             return
@@ -99,7 +100,7 @@ class Journal:
             self.save()
         return self
 
-    def get_data(self) -> list[dict]:
+    def get_data(self) -> list[dict[Any, Any]]:
         """Access the data list. This is returned as a copy."""
         return self._data.to_dict(orient="records")
 

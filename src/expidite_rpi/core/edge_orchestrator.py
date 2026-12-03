@@ -7,6 +7,7 @@ from datetime import timedelta
 from enum import Enum
 from pathlib import Path
 from time import sleep
+from typing import Any
 
 import sdnotify
 import yaml
@@ -153,7 +154,7 @@ class EdgeOrchestrator:
 
     @staticmethod
     def _safe_call_create_method(
-        create_method: Callable | None, create_kwargs: dict | None = None
+        create_method: Callable[..., Any] | None, create_kwargs: dict[str, Any] | None = None
     ) -> list[DPtree]:
         """Call the create method and return the DPtree object.
         Raises ValueError if the create method does not successfully create any DPtree objects.
@@ -404,7 +405,7 @@ class EdgeOrchestrator:
         CustomDumper.add_representer(Enum, enum_representer)
 
         # Wrap the "record" data in a FAIR record
-        wrap: dict[str, dict | str | list] = {}
+        wrap: dict[str, dict[str, Any] | str | list[Any]] = {}
         wrap[api.RECORD_ID.VERSION.value] = "V3"
         wrap[api.RECORD_ID.DEVICE_ID.value] = root_cfg.my_device_id
         wrap[api.RECORD_ID.TIMESTAMP.value] = api.utc_to_iso_str()
@@ -427,7 +428,7 @@ class EdgeOrchestrator:
             wrap["storage_account"] = root_cfg.Keys.get_storage_account(root_cfg.keys)
 
         # Dump the sensor config
-        sensors: dict[str, dict] = {}
+        sensors: dict[str, dict[str, Any]] = {}
         for dp_tree in self.dp_trees:
             # We don't save FAIR records for system datastreams
             if dp_tree.sensor.config.sensor_type == api.SENSOR_TYPE.SYS:

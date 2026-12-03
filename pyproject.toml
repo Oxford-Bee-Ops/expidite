@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "expidite"
-version = "0.1.336"
+version = "0.1.337"
 description = "Python module to support using Raspberry Pi for scientific data collection"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -225,25 +225,6 @@ warn_return_any = false
 [[tool.mypy.overrides]]
 module = [
     "expidite_rpi.sensors.drivers.adafruit_adxl34x",
-    "expidite_rpi.core.device_config_objects",
-    "expidite_rpi.utils.journal",
-    "expidite_rpi.core.file_naming",
-    "expidite_rpi.utils.rpi_emulator",
-    "expidite_rpi.utils.cloud_journal",
-    "expidite_rpi.utils.utils",
-    "expidite_rpi.utils.journal_pool",
-    "expidite_rpi.core.dp_node",
-    "expidite_rpi.example.my_processor_example",
-    "expidite_rpi.core.dp_tree",
-    "expidite_rpi.core.device_health",
-    "expidite_rpi.core.config_validator",
-    "expidite_rpi.core.edge_orchestrator",
-    "expidite_rpi.management.bcli",
-]
-disallow_any_generics = false
-[[tool.mypy.overrides]]
-module = [
-    "expidite_rpi.sensors.drivers.adafruit_adxl34x",
     "expidite_rpi.core.cloud_connector.cloud_connector",
     "expidite_rpi.core.configuration",
     "expidite_rpi.core.device_health",
@@ -270,7 +251,6 @@ reportConstantRedefinition = "none"
 reportIncompatibleMethodOverride = "none"
 reportPrivateUsage = "none"
 reportMissingParameterType = "none"
-reportMissingTypeArgument = "none"
 reportMissingTypeStubs = "none"
 reportOptionalMemberAccess = "none"
 reportReturnType = "none"
@@ -289,6 +269,9 @@ reportUnnecessaryIsInstance = "none"
 include = ["src", "test"]
 [tool.ty.environment]
 python-version = "3.13"
+[tool.ty.rules]
+# Opt in to some optional checks.
+missing-type-argument = "error"
 # These files/modules had exceptions prior to rules being enforced. Ignore temporarily until we can fix them.
 [[tool.ty.overrides]]
 include = ["src/expidite_rpi/sensors/drivers"]

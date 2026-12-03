@@ -193,8 +193,8 @@ class ADXL345:
         self._write_register_byte(_REG_POWER_CTL, 0x08)
         self._write_register_byte(_REG_INT_ENABLE, 0x0)
 
-        self._enabled_interrupts: dict = {}
-        self._event_status: dict = {}
+        self._enabled_interrupts: dict[str, int] = {}
+        self._event_status: dict[str, bool] = {}
 
     @property
     def acceleration(self) -> tuple[int, int, int]:

@@ -12,6 +12,7 @@ from collections.abc import Callable
 from datetime import timedelta
 from functools import partial, wraps
 from pathlib import Path
+from typing import Any
 
 import click
 from crontab import CronTab
@@ -90,7 +91,7 @@ def run_cmd(cmd: str) -> str:
         return f"Error: {e}"
 
 
-def reader(proc: subprocess.Popen, queue: queue.Queue) -> None:
+def reader(proc: subprocess.Popen[bytes], queue: queue.Queue[bytes]) -> None:
     """Read 'stdout' from the subprocess and put it into the queue.
 
     Args:
@@ -115,7 +116,7 @@ def run_cmd_live_echo(cmd: str) -> str:
         return error
     try:
         process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=True)
-        q: queue.Queue = queue.Queue()
+        q: queue.Queue[bytes] = queue.Queue()
         reader_thread = threading.Thread(target=reader, args=(process, q))
         reader_thread.start()
 
@@ -135,7 +136,7 @@ def run_cmd_live_echo(cmd: str) -> str:
     return "Command executed successfully."
 
 
-def _parse_log_dict(log_dict_str: str) -> dict:
+def _parse_log_dict(log_dict_str: str) -> dict[str, Any]:
     """Parse the dictionary embedded in a telemetry log line.
 
     DPnode.log() writes the payload as JSON. Fall back to literal parsing for lines written by older versions
@@ -308,7 +309,7 @@ class InteractiveMenu:
             click.echo("\nExiting...")
 
     @staticmethod
-    def display_logs(logs: list[dict]) -> None:
+    def display_logs(logs: list[dict[str, Any]]) -> None:
         for log in logs:
             # Nicely format the log by printing the timestamp and message
             log["timestamp"] = api.utc_to_iso_str(log["time_logged"])

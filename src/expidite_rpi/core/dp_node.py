@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from random import random
+from typing import Any
 
 import pandas as pd
 
@@ -101,7 +102,7 @@ class DPnode:
         """
         return self.get_stream(stream_index).get_data_id(self.sensor_index)
 
-    def export(self) -> dict:
+    def export(self) -> dict[str, Any]:
         """Export the configuration of this node and all its descendants as a dictionary.
 
         Returns:
@@ -110,7 +111,7 @@ class DPnode:
         """
         # Export the configuration of this node as a dictionary.
         # The config is a dataclass, so we can use the __dict__ attribute to get the fields.
-        cfg_export: dict[str | int, dict] = {}
+        cfg_export: dict[str, Any] = {}
         cfg_export["node_cfg"] = asdict(self.get_config())
         cfg_export["children"] = {}
         for child_index, child in self._dpnode_children.items():
@@ -123,7 +124,7 @@ class DPnode:
     # Public methods called by Sensor or DataProcessor to log data or save recordings.
     #
     ##########################################################################################################
-    def log(self, stream_index: int, sensor_data: dict) -> None:
+    def log(self, stream_index: int, sensor_data: dict[str, Any]) -> None:
         """Called by Sensor/DataProcessor to log a single 'row' of Sensor-generated data."""
         stream = self.get_stream(stream_index)
         data_id = self.get_data_id(stream_index)

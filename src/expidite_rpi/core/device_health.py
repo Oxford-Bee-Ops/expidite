@@ -34,7 +34,7 @@ if root_cfg.running_on_rpi:
         Returns:
             list[dict[str, Any]]: A list of log entries.
         """
-        logs: list[dict] = []
+        logs: list[dict[str, Any]] = []
         try:
             reader = journal.Reader()
         except Exception:

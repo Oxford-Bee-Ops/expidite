@@ -1,6 +1,7 @@
 """Validate RpiCore configuration files (eg fleet_config.py)."""
 
 from abc import ABC, abstractmethod
+from typing import Any
 
 from expidite_rpi.core import api
 from expidite_rpi.core import configuration as root_cfg
@@ -38,7 +39,7 @@ class ValidationRule(ABC):
 # Rule 1: check that the outputs list is not empty
 class Rule1_outputs_not_empty(ValidationRule):
     def validate(self, dpnode: DPnode) -> tuple[bool, str]:
-        outputs: list = dpnode.get_config().outputs
+        outputs: list[Any] = dpnode.get_config().outputs
         if outputs is None or len(outputs) == 0:
             return False, (
                 f"Outputs list is empty in {dpnode}: all DPtree nodes must have at least one output."
