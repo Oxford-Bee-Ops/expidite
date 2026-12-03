@@ -10,9 +10,8 @@ def main() -> None:
         print("Usage: python upload.py <filename>")
         sys.exit(1)
 
-    filename_str = sys.argv[1]
+    filename = Path(sys.argv[1])
     try:
-        filename = Path(filename_str)
         cc = CloudConnector.get_instance(root_cfg.CLOUD_TYPE)
         cc.upload_to_container("tmp-upload", [filename], delete_src=False)
         print(f"Successfully uploaded {filename} to 'tmp-upload' container")
@@ -20,7 +19,7 @@ def main() -> None:
         print(f"Failed to upload {filename}: {e}")
         sys.exit(1)
     finally:
-        cc.shutdown()
+        CloudConnector.shutdown_instance()
 
 
 if __name__ == "__main__":

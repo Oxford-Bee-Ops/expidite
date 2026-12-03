@@ -105,6 +105,7 @@ class RpicamStillSensor(Sensor):
 
         # Main loop to record video and take still images
         while self.continue_recording():
+            wait_period = self.recording_interval_seconds
             try:
                 # Record video for the specified number of seconds
                 start_time = api.utc_now()
@@ -120,7 +121,6 @@ class RpicamStillSensor(Sensor):
                 else:
                     cmd_to_use = self.rpicam_cmd
                     stream_index_to_use = RPICAM_STILL_STREAM_INDEX
-                    wait_period = self.recording_interval_seconds
 
                 # Replace the FILENAME placeholder in the command with the actual filename
                 cmd = cmd_to_use.replace("FILENAME", str(filename))
