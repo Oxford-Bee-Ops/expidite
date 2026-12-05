@@ -1,7 +1,9 @@
 import os
 import socket
 import subprocess
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
+from pathlib import Path
+from time import sleep
 from typing import Any
 
 import psutil
@@ -97,6 +99,7 @@ HEART_FIELDS = [
     "expidite_mount_size",
     "expidite_mount_percent",
     "cpu_temperature",
+    "fan_rpm",
     "ssid",
     "signal_strength",
     "packet_loss",
@@ -121,6 +124,55 @@ WARNING_FIELDS = [
 
 HEART_STREAM_INDEX = 0
 WARNING_STREAM_INDEX = 1
+
+# The Pi 5 firmware creates this node only when it detects a fan at boot. Its hwmon files are world-readable:
+# pwm1 is the drive level (0-255) and fan1_input the measured speed in rpm.
+COOLING_FAN_SYSFS_DIR = Path("/sys/devices/platform/cooling_fan")
+
+# fan_rpm HEART values other than a measured speed. The Pi 5 switches the fan off (pwm1 == 0) below about
+# 50C, so FAN_OFF is normal on a cool device.
+FAN_NOT_SPINNING = "0"
+FAN_OFF = "off"
+FAN_NOT_DETECTED = "none"
+
+# Warning text for the fan_rpm values that indicate a fault on a device with fan_expected set.
+FAN_FAULT_MESSAGES = {
+    FAN_NOT_SPINNING: "Fan detected and driven but not spinning (0 rpm)",
+    FAN_NOT_DETECTED: "No fan detected at boot",
+}
+
+
+def read_fan_rpm(cooling_fan_dir: Path, recheck_seconds: float) -> str:
+    """Read the cooling fan state from sysfs as a fan_rpm HEART value.
+
+    Returns the measured rpm when the fan is driven and spinning, FAN_NOT_SPINNING when it is driven but
+    reads 0 rpm on two reads recheck_seconds apart, FAN_OFF when the fan is detected but not driven, and
+    FAN_NOT_DETECTED when there is no cooling fan hwmon directory. Returns "" if the files cannot be read.
+    """
+    hwmon_dirs = sorted((cooling_fan_dir / "hwmon").glob("hwmon*"))
+    if not hwmon_dirs:
+        return FAN_NOT_DETECTED
+    hwmon_dir = hwmon_dirs[0]
+
+    def read_pwm_and_rpm() -> tuple[int, int]:
+        pwm = int((hwmon_dir / "pwm1").read_text().strip())
+        rpm = int((hwmon_dir / "fan1_input").read_text().strip())
+        return pwm, rpm
+
+    try:
+        pwm, rpm = read_pwm_and_rpm()
+        if pwm > 0 and rpm == 0:
+            # A fan that has only just been switched on can briefly read 0, so re-read before reporting it.
+            sleep(recheck_seconds)
+            pwm, rpm = read_pwm_and_rpm()
+    except (OSError, ValueError) as e:
+        logger.warning(f"Failed to read fan state from {hwmon_dir}: {e}")
+        return ""
+
+    if pwm == 0:
+        return FAN_OFF
+    return str(rpm)
+
 
 # How stale the latest HEART file on Azure must be before check_azure_connection() treats it as a local fault
 # and reboots. The same threshold is applied to device uptime: the device is only held responsible for HEART
@@ -174,6 +226,8 @@ class DeviceHealth(Sensor):
         self.last_ping_failure_count_all = 0
         self.log_counter = 0
         self.device_manager = device_manager
+        # UTC date of the last fan fault warning, so that it is raised at most once a day.
+        self.fan_warned_date: date | None = None
 
     def run(self) -> None:
         """Main loop for the DeviceHealth sensor.
@@ -206,6 +260,24 @@ class DeviceHealth(Sensor):
         """Logs device health data to the HEART datastream."""
         health = self.get_health()
         self.log(HEART_STREAM_INDEX, health)
+        self.check_fan(health["fan_rpm"])
+
+    def check_fan(self, fan_rpm: str) -> None:
+        """Raise a warning if a device with fan_expected set has a fan fault.
+
+        A fan that is driven but not spinning, or that was not detected at boot, is a fault. The warning is
+        tagged with RAISE_WARN so it reaches the WARNING datastream, and is raised at most once per UTC day.
+        """
+        if not root_cfg.my_device.fan_expected:
+            return
+        message = FAN_FAULT_MESSAGES.get(fan_rpm)
+        if message is None:
+            return
+        today = api.utc_now().date()
+        if self.fan_warned_date == today:
+            return
+        self.fan_warned_date = today
+        logger.warning(f"{root_cfg.RAISE_WARN()}{message}")
 
     def log_warnings(self) -> None:
         """Capture warning and error logs to the WARNING datastream.
@@ -301,6 +373,7 @@ class DeviceHealth(Sensor):
         """
         try:
             cpu_temp: str = ""
+            fan_rpm: str = ""
             bytes_written = 0
             latest_bytes_written = 0
             bytes_sent = 0
@@ -312,6 +385,7 @@ class DeviceHealth(Sensor):
             signal_strength = ""
             if root_cfg.running_on_rpi:
                 cpu_temp = str(psutil.sensors_temperatures()["cpu_thermal"][0].current)  # type: ignore
+                fan_rpm = read_fan_rpm(COOLING_FAN_SYSFS_DIR, root_cfg.FAN_ZERO_RPM_RECHECK_SECONDS)
 
                 # Get the connected SSID
                 ssid, signal_strength = DeviceHealth.get_wifi_ssid_and_signal()
@@ -431,6 +505,7 @@ class DeviceHealth(Sensor):
                 "packet_loss": str(packet_loss),
                 "current_ping_fail_run": str(ping_failure_count_run),
                 "cpu_temperature": str(cpu_temp),
+                "fan_rpm": fan_rpm,
                 "ssid": ssid,
                 "signal_strength": signal_strength,
                 "ip_address": str(ip_address),

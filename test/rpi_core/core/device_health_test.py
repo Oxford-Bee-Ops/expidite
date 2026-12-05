@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -101,3 +102,156 @@ class Test_log_warnings:
         assert len(captured) == 1
         assert captured[0]["message"].endswith("some unrelated error")
         assert captured[0]["priority"] == 3
+
+
+def _fake_cooling_fan(root: Path, pwm: int | None, rpm: int | None) -> Path:
+    """Build a fake /sys/devices/platform/cooling_fan tree under `root` and return the cooling_fan dir.
+
+    With pwm and rpm both None the hwmon directory is not created, as on a device with no fan detected.
+    """
+    cooling_fan_dir = root / "cooling_fan"
+    cooling_fan_dir.mkdir()
+    if pwm is not None and rpm is not None:
+        hwmon_dir = cooling_fan_dir / "hwmon" / "hwmon3"
+        hwmon_dir.mkdir(parents=True)
+        (hwmon_dir / "pwm1").write_text(f"{pwm}\n")
+        (hwmon_dir / "fan1_input").write_text(f"{rpm}\n")
+    return cooling_fan_dir
+
+
+class Test_read_fan_rpm:
+    @pytest.mark.unittest
+    def test_spinning_fan_reports_rpm(self, tmp_path: Path) -> None:
+        cooling_fan_dir = _fake_cooling_fan(tmp_path, pwm=175, rpm=2612)
+        assert device_health.read_fan_rpm(cooling_fan_dir, recheck_seconds=0) == "2612"
+
+    @pytest.mark.unittest
+    def test_undriven_fan_reports_off(self, tmp_path: Path) -> None:
+        cooling_fan_dir = _fake_cooling_fan(tmp_path, pwm=0, rpm=0)
+        assert device_health.read_fan_rpm(cooling_fan_dir, recheck_seconds=0) == device_health.FAN_OFF
+
+    @pytest.mark.unittest
+    def test_missing_hwmon_reports_none(self, tmp_path: Path) -> None:
+        cooling_fan_dir = _fake_cooling_fan(tmp_path, pwm=None, rpm=None)
+        assert device_health.read_fan_rpm(cooling_fan_dir, recheck_seconds=0) == "none"
+
+    @pytest.mark.unittest
+    def test_missing_cooling_fan_node_reports_none(self, tmp_path: Path) -> None:
+        assert device_health.read_fan_rpm(tmp_path / "cooling_fan", recheck_seconds=0) == "none"
+
+    @pytest.mark.unittest
+    def test_driven_fan_at_zero_rpm_is_rechecked_and_reports_zero(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sleeps: list[float] = []
+        monkeypatch.setattr(device_health, "sleep", sleeps.append)
+        cooling_fan_dir = _fake_cooling_fan(tmp_path, pwm=175, rpm=0)
+
+        assert device_health.read_fan_rpm(cooling_fan_dir, recheck_seconds=3.0) == "0"
+        assert sleeps == [3.0]
+
+    @pytest.mark.unittest
+    def test_driven_fan_that_spins_up_on_recheck_reports_rpm(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cooling_fan_dir = _fake_cooling_fan(tmp_path, pwm=175, rpm=0)
+        fan1_input = cooling_fan_dir / "hwmon" / "hwmon3" / "fan1_input"
+        monkeypatch.setattr(device_health, "sleep", lambda _seconds: fan1_input.write_text("2580\n"))
+
+        assert device_health.read_fan_rpm(cooling_fan_dir, recheck_seconds=3.0) == "2580"
+
+    @pytest.mark.unittest
+    def test_spinning_fan_is_not_rechecked(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        sleeps: list[float] = []
+        monkeypatch.setattr(device_health, "sleep", sleeps.append)
+        cooling_fan_dir = _fake_cooling_fan(tmp_path, pwm=175, rpm=2612)
+
+        device_health.read_fan_rpm(cooling_fan_dir, recheck_seconds=3.0)
+        assert sleeps == []
+
+    @pytest.mark.unittest
+    def test_unreadable_files_report_blank(self, tmp_path: Path) -> None:
+        cooling_fan_dir = _fake_cooling_fan(tmp_path, pwm=175, rpm=2612)
+        (cooling_fan_dir / "hwmon" / "hwmon3" / "pwm1").write_text("garbage\n")
+        assert device_health.read_fan_rpm(cooling_fan_dir, recheck_seconds=0) == ""
+
+
+class Test_fan_heart_field:
+    @pytest.mark.unittest
+    def test_fan_rpm_follows_cpu_temperature(self) -> None:
+        fields = device_health.HEART_FIELDS
+        assert fields.index("fan_rpm") == fields.index("cpu_temperature") + 1
+
+    @pytest.mark.unittest
+    def test_fan_rpm_is_blank_off_rpi(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(root_cfg, "running_on_rpi", False)
+        health = DeviceHealth().get_health()
+        assert list(health.keys()).count("fan_rpm") == 1
+        assert health["fan_rpm"] == ""
+
+
+class Test_check_fan:
+    def _warnings(
+        self, monkeypatch: pytest.MonkeyPatch, fan_expected: bool
+    ) -> tuple[DeviceHealth, list[str]]:
+        """Return a DeviceHealth with fan_expected set as given, and the list its fan warnings go to."""
+        warnings: list[str] = []
+        monkeypatch.setattr(root_cfg.my_device, "fan_expected", fan_expected)
+        monkeypatch.setattr(device_health.logger, "warning", warnings.append)
+        return DeviceHealth(), warnings
+
+    def _set_today(self, monkeypatch: pytest.MonkeyPatch, day: int) -> None:
+        monkeypatch.setattr(api, "utc_now", lambda: datetime(2026, 12, day, 10, 0, tzinfo=UTC))
+
+    @pytest.mark.unittest
+    @pytest.mark.parametrize(
+        ("fan_rpm", "expected_text"),
+        [("0", "Fan detected and driven but not spinning (0 rpm)"), ("none", "No fan detected at boot")],
+    )
+    def test_fault_raises_tagged_warning(
+        self, monkeypatch: pytest.MonkeyPatch, fan_rpm: str, expected_text: str
+    ) -> None:
+        health, warnings = self._warnings(monkeypatch, fan_expected=True)
+        health.check_fan(fan_rpm)
+
+        assert len(warnings) == 1
+        assert api.RAISE_WARN_TAG in warnings[0]
+        assert expected_text in warnings[0]
+
+    @pytest.mark.unittest
+    @pytest.mark.parametrize("fan_rpm", ["2612", "off", ""])
+    def test_healthy_states_raise_nothing(self, monkeypatch: pytest.MonkeyPatch, fan_rpm: str) -> None:
+        health, warnings = self._warnings(monkeypatch, fan_expected=True)
+        health.check_fan(fan_rpm)
+        assert warnings == []
+
+    @pytest.mark.unittest
+    @pytest.mark.parametrize("fan_rpm", ["0", "none"])
+    def test_no_warning_when_fan_not_expected(self, monkeypatch: pytest.MonkeyPatch, fan_rpm: str) -> None:
+        health, warnings = self._warnings(monkeypatch, fan_expected=False)
+        health.check_fan(fan_rpm)
+        assert warnings == []
+
+    @pytest.mark.unittest
+    def test_warning_raised_at_most_once_a_day(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        health, warnings = self._warnings(monkeypatch, fan_expected=True)
+
+        self._set_today(monkeypatch, 4)
+        health.check_fan("0")
+        health.check_fan("none")
+        health.check_fan("0")
+        assert len(warnings) == 1
+
+        self._set_today(monkeypatch, 5)
+        health.check_fan("0")
+        health.check_fan("0")
+        assert len(warnings) == 2
+
+    @pytest.mark.unittest
+    def test_log_health_checks_fan(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        health, warnings = self._warnings(monkeypatch, fan_expected=True)
+        monkeypatch.setattr(health, "get_health", lambda: dict.fromkeys(device_health.HEART_FIELDS, "none"))
+        monkeypatch.setattr(health, "log", lambda _stream_index, _sensor_data: None)
+
+        health.log_health()
+        assert len(warnings) == 1

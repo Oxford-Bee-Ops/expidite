@@ -80,6 +80,10 @@ class DeviceCfg:
     # Frequency of sending device health heart beat
     heart_beat_frequency: int = 60 * 10
 
+    # Whether the device has a cooling fan fitted. When True, DeviceHealth raises a warning (at most once a
+    # day) if the fan is driven but not spinning, or if no fan was detected at boot.
+    fan_expected: bool = False
+
     # Default environmental sensor logging frequency in seconds
     env_sensor_frequency: int = 60 * 10
 

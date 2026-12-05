@@ -24,6 +24,9 @@ DP_FREQUENCY: float = 60
 JOURNAL_SYNC_FREQUENCY: float = 60 * 3
 # Seconds between polls of is_stop_requested / touch is_running flag in EdgeOrchestrator
 WATCHDOG_FREQUENCY: float = 1
+# Seconds DeviceHealth waits before re-reading a fan that is driven but reports 0 rpm, because a fan that has
+# only just been switched on can briefly read 0.
+FAN_ZERO_RPM_RECHECK_SECONDS: float = 3.0
 # See also DeviceCfg class for:
 # Frequency of health monitor heart beat logs
 # - heart_beat_frequency: int = 60 * 10
