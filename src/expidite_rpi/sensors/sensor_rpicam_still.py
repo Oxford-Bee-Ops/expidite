@@ -4,7 +4,6 @@ The user specifies the rpicam-still command line, except for the file name, whic
 """
 
 from dataclasses import dataclass
-from typing import cast
 
 from expidite_rpi.core import api, file_naming
 from expidite_rpi.core import configuration as root_cfg
@@ -65,7 +64,7 @@ class RpicamStillSensor(Sensor):
     def __init__(self, config: RpicamStillSensorCfg) -> None:
         """Constructor for the RpicamStillSensor class."""
         super().__init__(config)
-        self.config = config
+        self.config: RpicamStillSensorCfg = config
         self.recording_format = self.get_stream(RPICAM_STILL_STREAM_INDEX).format
         self.rpicam_cmd = self.config.rpicam_cmd
         self.recording_interval_seconds = config.recording_interval_seconds
@@ -114,8 +113,7 @@ class RpicamStillSensor(Sensor):
                 filename = file_naming.get_temporary_filename(self.recording_format)
 
                 if self.in_review_mode():
-                    config = cast(RpicamStillSensorCfg, self.config)
-                    cmd_to_use = config.rpicam_review_mode_cmd
+                    cmd_to_use = self.config.rpicam_review_mode_cmd
                     stream_index_to_use = RPICAM_STILL_REVIEW_MODE_STREAM_INDEX
                     wait_period = root_cfg.my_device.review_mode_frequency
                 else:

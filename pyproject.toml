@@ -258,7 +258,6 @@ reportUnknownLambdaType = "none"
 reportUnknownMemberType = "none"
 reportUnknownParameterType = "none"
 reportUnknownVariableType = "none"
-reportUnnecessaryCast = "none"
 reportUnnecessaryIsInstance = "none"
 
 ##############################################################################################################
@@ -272,6 +271,7 @@ python-version = "3.13"
 # Opt in to some optional checks.
 missing-type-argument = "error"
 possibly-unresolved-reference = "error"
+disjoint-cast = "error"
 # These files/modules had exceptions prior to rules being enforced. Ignore temporarily until we can fix them.
 [[tool.ty.overrides]]
 include = ["src/expidite_rpi/sensors/drivers"]
