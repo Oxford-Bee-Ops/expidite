@@ -23,6 +23,8 @@ pytest                    # Run unit tests
 
 On Windows, `check.cmd` runs the full quality check pipeline.
 
+GitHub Actions (`.github/workflows/ci.yml`) runs the same checks, without fixing anything, and `pytest -m unittest` on every push to main (and on any branch from the Actions tab's "Run workflow" button). A check added to `check.cmd` must be added there too. `.github/dependabot.yml` has Dependabot open a weekly pull request updating the pinned versions in `pyproject.toml`; the build runs on Dependabot's pull requests and no others.
+
 Optional:
 ```bash
 codespell                 # Spell checking
@@ -39,6 +41,8 @@ pytest -m systemtest                      # Full system tests (requires test rig
 ```
 
 Test markers are defined in `pytest.ini`: `unittest` (quick, always run) and `systemtest` (hardware tests).
+
+A test marked `unittest` must not use real cloud storage or depend on `~/.expidite`: `test/conftest.py` gives each one the local cloud emulator, a storage key that cannot connect, and the example `system.cfg`. A test that needs real cloud storage (and so the key in `keys.env`) must be left without the marker.
 
 ## Architecture
 

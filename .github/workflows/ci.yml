@@ -1,0 +1,73 @@
+# Runs the static analysis checks and the unit tests on every push to main, and on the pull requests that
+# Dependabot opens (so a dependency update is checked before it is merged). No other pull request starts it,
+# but the "Run workflow" button on the Actions tab runs it on any branch.
+#
+# The checks are the ones in check.cmd, but in "report only" mode: check.cmd reformats and fixes files and
+# carries on after a failure, whereas a build must change nothing and fail. Keep the two lists in sync.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch: # The "Run workflow" button. GitHub only offers it once this file is on main.
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Checks and unit tests
+    # GitHub cannot start a workflow for one author's pull requests only, so every pull request starts this
+    # one and the job is skipped (at no cost) unless Dependabot opened it.
+    if: github.event_name != 'pull_request' || github.event.pull_request.user.login == 'dependabot[bot]'
+    # Windows, because that is where developers run these checks and tests. On Linux that is not a Raspberry
+    # Pi the package assumes it is in the Docker image (/app, /run/secrets), which a runner is not.
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv and Python
+        # setup-uv publishes no "v10" tag, so the full version is needed.
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          # uv.lock is not checked in, so the cache of downloaded packages is keyed on pyproject.toml.
+          cache-dependency-glob: pyproject.toml
+
+      - name: Create virtual environment
+        run: uv venv
+
+      - name: Install dependencies
+        id: install
+        # Not "uv sync": that resolves for every platform, so it has to build systemd-python (Linux only, and
+        # published without wheels), which fails without libsystemd.
+        run: uv pip install -e ".[dev]"
+
+      # Each check below runs even if an earlier check failed, so one build reports everything that is wrong.
+      # None of them runs if the install failed: without the tools they would only add misleading errors.
+      - name: ruff format
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: uv run --no-sync ruff format --check
+
+      - name: ruff check
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: uv run --no-sync ruff check --output-format=github
+
+      - name: ty
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: uv run --no-sync ty check
+
+      - name: pyright
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: uv run --no-sync pyright
+
+      - name: mypy
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: uv run --no-sync mypy
+
+      - name: Unit tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: uv run --no-sync pytest -m unittest

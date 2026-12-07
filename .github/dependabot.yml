@@ -1,0 +1,27 @@
+# Dependabot opens pull requests that update pinned versions. GitHub reads this file from main only.
+#
+# Its alerts about known vulnerabilities are separate: they are a repository setting, not part of this file.
+version: 2
+updates:
+  # The Python packages pinned in pyproject.toml: one pull request a week holding every update.
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Europe/London"
+    groups:
+      python-packages:
+        patterns:
+          - "*"
+
+  # The actions used by the workflows in .github/workflows (actions/checkout and so on).
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
