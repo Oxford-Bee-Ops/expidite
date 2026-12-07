@@ -268,10 +268,15 @@ include = ["src", "test"]
 [tool.ty.environment]
 python-version = "3.13"
 [tool.ty.rules]
-# Opt in to some optional checks.
-missing-type-argument = "error"
-possibly-unresolved-reference = "error"
-disjoint-cast = "error"
+# Turn on every rule, including those off by default, and make warnings errors. Rules a ty upgrade adds are on
+# straight away, so an upgrade may need fixes or a new "ignore" line here.
+all = "error"
+division-by-zero = "ignore"               # ty's docs say it gives many false positives
+missing-override-decorator = "ignore"     # style only: mostly `@override` on `__str__`
+redundant-condition-strict = "ignore"     # fixes delete None checks that guard against wrong library stubs
+truthiness-test-of-none-union = "ignore"  # treating None and empty alike is deliberate in this codebase
+unsound-assignment = "ignore"
+unsound-return = "ignore"
 # These files/modules had exceptions prior to rules being enforced. Ignore temporarily until we can fix them.
 [[tool.ty.overrides]]
 include = ["src/expidite_rpi/sensors/drivers"]
