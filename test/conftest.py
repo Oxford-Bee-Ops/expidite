@@ -1,11 +1,13 @@
+import shutil
 import time
 from collections.abc import Generator
+from pathlib import Path
 
 import pytest
 
 from expidite_rpi.core import configuration as root_cfg
 from expidite_rpi.core.cloud_connector import CloudConnector
-from expidite_rpi.core.device_config_objects import DeviceCfg
+from expidite_rpi.core.device_config_objects import DeviceCfg, Keys, SystemCfg
 from expidite_rpi.utils.rpi_emulator import RpiEmulator
 
 # Set up logger for test execution
@@ -81,17 +83,56 @@ def pytest_runtest_makereport(item, call):
     setattr(item, f"rep_{rep.when}", rep)
 
 
+# A well-formed connection string for a storage account that cannot exist: ".invalid" names never resolve.
+UNIT_TEST_CLOUD_STORAGE_KEY = (
+    "DefaultEndpointsProtocol=https;AccountName=unittest;AccountKey=dW5pdHRlc3Q=;"
+    "BlobEndpoint=https://unittest.invalid"
+)
+EXAMPLE_SYSTEM_CFG = Path(__file__).parent.parent / "src" / "expidite_rpi" / "example" / "system.cfg"
+
+
+@pytest.fixture(scope="session")
+def unit_test_cfg_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A stand-in for ~/.expidite, holding the example system.cfg and a keys.env with the unit test key."""
+    cfg_dir = tmp_path_factory.mktemp("expidite_cfg")
+    (cfg_dir / "keys.env").write_text(
+        f'cloud_storage_key="{UNIT_TEST_CLOUD_STORAGE_KEY}"\n', encoding="utf-8"
+    )
+    shutil.copy(EXAMPLE_SYSTEM_CFG, cfg_dir / "system.cfg")
+    return cfg_dir
+
+
+@pytest.fixture(autouse=True)
+def isolate_unit_tests_from_cloud(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, unit_test_cfg_dir: Path
+) -> None:
+    """Keep every test marked unittest away from real cloud storage and from the files in ~/.expidite.
+
+    A unit test gets the local cloud emulator, a storage key that cannot connect to anything, and the example
+    system configuration. So it can neither read nor write real cloud storage, and it passes on a machine
+    that has no keys.env or system.cfg, such as the GitHub Actions runner.
+
+    Tests without the marker are left with the machine's own configuration: they are the ones that exercise
+    real cloud storage.
+    """
+    if request.node.get_closest_marker("unittest") is None:
+        return
+    keys_file = unit_test_cfg_dir / "keys.env"
+    system_cfg_file = unit_test_cfg_dir / "system.cfg"
+    monkeypatch.setattr(root_cfg, "KEYS_FILE", keys_file)
+    monkeypatch.setattr(root_cfg, "keys", Keys(cloud_storage_key=UNIT_TEST_CLOUD_STORAGE_KEY))
+    system_cfg = SystemCfg(_env_file=system_cfg_file, is_valid=True)  # type: ignore[call-arg]
+    monkeypatch.setattr(root_cfg, "SYSTEM_CFG_FILE", system_cfg_file)
+    monkeypatch.setattr(root_cfg, "system_cfg", system_cfg)
+    monkeypatch.setattr(root_cfg, "CLOUD_TYPE", root_cfg.CloudType.LOCAL_EMULATOR)
+
+
 @pytest.fixture(autouse=True)
 def shutdown_cloud_connector():
     yield
-    # Ensure CloudConnector is properly shut down after each test
-    try:
-        cc = CloudConnector.get_instance(root_cfg.CloudType.AZURE)
-        cc.shutdown()
-        time.sleep(1)
-    except Exception:
-        # Ignore errors if connector was never created
-        pass
+    # Shut down whichever CloudConnector the test left behind, so that the next test starts without one.
+    CloudConnector.shutdown_instance()
+    time.sleep(1)
 
 
 @pytest.fixture
