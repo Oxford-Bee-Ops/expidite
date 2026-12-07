@@ -1,4 +1,5 @@
 import shutil
+import threading
 import time
 from collections.abc import Generator
 from pathlib import Path
@@ -128,11 +129,27 @@ def isolate_unit_tests_from_cloud(
 
 
 @pytest.fixture(autouse=True)
-def shutdown_cloud_connector():
+def shutdown_cloud_connector(monkeypatch: pytest.MonkeyPatch) -> Generator[None]:
+    """Shut down the CloudConnector a test leaves behind, pausing only if a connector was created.
+
+    Every connector class runs CloudConnector.__init__, so wrapping it shows whether one was created while
+    the test ran, by the test or by a thread it started. The pause gives a connector's background threads
+    time to exit before the next test. Most tests create no connector (the fakes built with __new__ don't
+    count: they have no threads) and so skip the pause.
+    """
+    connector_created = threading.Event()
+    original_init = CloudConnector.__init__
+
+    def tracking_init(self: CloudConnector) -> None:
+        original_init(self)
+        connector_created.set()
+
+    monkeypatch.setattr(CloudConnector, "__init__", tracking_init)
     yield
     # Shut down whichever CloudConnector the test left behind, so that the next test starts without one.
     CloudConnector.shutdown_instance()
-    time.sleep(1)
+    if connector_created.is_set():
+        time.sleep(1)
 
 
 @pytest.fixture
