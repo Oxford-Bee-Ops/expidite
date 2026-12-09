@@ -182,8 +182,6 @@ class SystemCfg(BaseSettings):
     auto_start_management_service: str = "Yes"
     # Enable the UFW firewall.
     enable_firewall: str = "Yes"
-    # Enable use of predictable network interface names.
-    enable_predictable_interface_names: str = "Yes"
     # Enable the I2C interface on the Raspberry Pi.
     enable_i2c: str = "Yes"
     # Enable Bluetooth on the Raspberry Pi.

@@ -40,7 +40,6 @@ Code Deployment → System Configuration → Service Management → Persistence
 
 #### Hardware Configuration:
 - **I2C Interface**: Enables I2C for sensor communication
-- **Network Interface**: Sets predictable network interface names
 - **LED Management**: Configures status LED control service
 
 ### 5. **Version Control & Update Management**

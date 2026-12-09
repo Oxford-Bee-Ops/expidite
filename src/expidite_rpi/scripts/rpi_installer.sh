@@ -26,7 +26,6 @@
 # - install_ufw and configure the firewall rules
 # - set_log_storage_volatile so that logs are stored in RAM and don't wear out the SD card
 # - create_mount which is a RAM disk for the use by RpiCore
-# - set_predictable_network_interface_names
 # - enable_i2c
 # - enable_bluetooth or disable it, according to system.cfg
 # - alias_bcli so that you can run 'bcli' at any prompt
@@ -1135,19 +1134,6 @@ configure_swap() {
 }
 
 ##############################################################################################################
-# Set predictable network interface names
-#
-# Runs: sudo raspi-config nonint do_net_names 0
-##############################################################################################################
-set_predictable_network_interface_names() {
-    echo_header
-    if [ "$enable_predictable_network_interface_names" == "Yes" ]; then
-        sudo raspi-config nonint do_net_names 0
-        echo "Predictable network interface names set."
-    fi
-}
-
-##############################################################################################################
 # Persist minimal evidence across reboots. The service records this boot when it starts, then records an
 # orderly shutdown after expidite.service has stopped. Before=expidite.service creates the required reverse
 # stop ordering; normal systemd dependencies keep the filesystem and journal available.
@@ -1785,7 +1771,6 @@ set_log_storage_volatile
 create_mount
 install_boot_history_service
 enable_wait_for_ntp_sync_at_boot
-set_predictable_network_interface_names
 enable_i2c
 enable_bluetooth
 alias_bcli

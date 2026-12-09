@@ -166,7 +166,6 @@ KE=keys.env; SC=system.cfg; FC=Fleet config
 | Manage LEDs                   | SC:`manage_leds`                                | "Yes" | Manage the LED status indicator; set to "No" if you want to manage LEDs differently
 | Enable I2C                    | SC:`enable_i2c`                                 | "Yes" | Enables the I2C interfaces for connecting I2C-based sensors
 | Bluetooth                     | SC:`enable_bluetooth`                           | "Yes" | Enables Bluetooth
-| Interface naming              | SC:`enable_predictable_network_interface_names` | "Yes" | Forces Raspberry Pi to use predictable interface names (eg wlan0)
 
 ### Fleet configuration options
 See the [example fleet configuration](https://github.com/Oxford-Bee-Ops/expidite/blob/main/src/expidite_rpi/example/my_fleet_config.py) and the [`DeviceCfg` definition](https://github.com/Oxford-Bee-Ops/expidite/blob/main/src/expidite_rpi/core/device_config_objects.py).
