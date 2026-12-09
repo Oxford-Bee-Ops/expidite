@@ -99,3 +99,19 @@ class TestDirectMethodHandlers:
         method_response.create_from_method_request.assert_called_once_with(
             request, 200, {"status": "accepted"}
         )
+
+    @pytest.mark.unittest
+    def test_system_cfg_dispatch_passes_the_request_to_the_editor(self) -> None:
+        client, _ = self._make_client()
+        request = MagicMock(name="method_request")
+        request.name = "system_cfg"
+        request.payload = {"action": "read", "field": "enable_i2c"}
+        with (
+            patch(
+                "expidite_rpi.management.system_cfg_editor.handle_request", return_value={"present": False}
+            ) as handle,
+            patch("azure.iot.device.MethodResponse") as method_response,
+        ):
+            client._on_method_request(request)
+        handle.assert_called_once_with(request.payload)
+        method_response.create_from_method_request.assert_called_once_with(request, 200, {"present": False})

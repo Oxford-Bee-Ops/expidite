@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 from expidite_rpi.core import configuration as root_cfg
 from expidite_rpi.core import reboot
 from expidite_rpi.core.device_config_objects import FAILED_TO_LOAD
-from expidite_rpi.management import system_logs
+from expidite_rpi.management import system_cfg_editor, system_logs
 from expidite_rpi.management.bcli import InteractiveMenu
 from expidite_rpi.management.ssh_tunnel import SshTunnelManager
 
@@ -201,6 +201,7 @@ class IoTHubClient:
             "exit_review_mode": self._handle_exit_review_mode,
             "update_software": self._handle_update_software,
             "open_ssh_tunnel": self._handle_open_ssh_tunnel,
+            "system_cfg": self._handle_system_cfg,
         }
 
         handler = handlers.get(method_name)
@@ -224,6 +225,11 @@ class IoTHubClient:
 
     def _handle_upload_system_logs(self, payload: dict[str, Any]) -> dict[str, str]:
         return system_logs.request_system_logs(payload.get("uploadUrl"), payload.get("uploadToken"))
+
+    def _handle_system_cfg(self, payload: dict[str, Any]) -> dict[str, object]:
+        """Read, write or remove one field of system.cfg (see system_cfg_editor)."""
+        logger.info(f"IoT Hub: system_cfg {payload.get('action')} of {payload.get('field')} requested")
+        return system_cfg_editor.handle_request(payload)
 
     def _handle_reboot(self, _payload: dict[str, Any]) -> dict[str, str]:
         logger.info("IoT Hub: Reboot requested")

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "expidite"
-version = "0.1.344"
+version = "0.1.345"
 description = "Python module to support using Raspberry Pi for scientific data collection"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -36,6 +36,7 @@ dependencies = [
     "PyYAML==6.0.4",
     "pydantic-settings==2.16.4",
     "python-crontab==3.4.0",
+    "python-dotenv==1.2.4",
     "sdnotify==0.3.2",
     "sensirion_i2c_sht4x==1.1.0",
     "sensirion_i2c_sht==0.4.0",
