@@ -165,6 +165,7 @@ KE=keys.env; SC=system.cfg; FC=Fleet config
 | Firewall                      | SC:`enable_firewall`                            | "Yes" | Installs and configures UFW (Uncomplicated Firewall)
 | Manage LEDs                   | SC:`manage_leds`                                | "Yes" | Manage the LED status indicator; set to "No" if you want to manage LEDs differently
 | Enable I2C                    | SC:`enable_i2c`                                 | "Yes" | Enables the I2C interfaces for connecting I2C-based sensors
+| Bluetooth                     | SC:`enable_bluetooth`                           | "Yes" | Enables Bluetooth
 | Interface naming              | SC:`enable_predictable_network_interface_names` | "Yes" | Forces Raspberry Pi to use predictable interface names (eg wlan0)
 
 ### Fleet configuration options

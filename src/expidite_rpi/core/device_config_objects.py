@@ -186,6 +186,8 @@ class SystemCfg(BaseSettings):
     enable_predictable_interface_names: str = "Yes"
     # Enable the I2C interface on the Raspberry Pi.
     enable_i2c: str = "Yes"
+    # Enable Bluetooth on the Raspberry Pi.
+    enable_bluetooth: str = "Yes"
     # The location of the virtual environment relative to the $HOME directory.
     # (ie will expand to "$HOME/$venv_dir").
     # This will be created if it does not exist.

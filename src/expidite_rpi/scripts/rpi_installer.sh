@@ -28,6 +28,7 @@
 # - create_mount which is a RAM disk for the use by RpiCore
 # - set_predictable_network_interface_names
 # - enable_i2c
+# - enable_bluetooth or disable it, according to system.cfg
 # - alias_bcli so that you can run 'bcli' at any prompt
 # - wait_for_ntp_sync to ensure we have an accurate system clock before starting RpiCore
 # - auto_start_if_requested to start RpiCore & DeviceManager automatically if requested in system.cfg
@@ -1197,6 +1198,34 @@ enable_i2c() {
 }
 
 ##############################################################################################################
+# Turn Bluetooth on if system.cfg sets enable_bluetooth="Yes", otherwise off.
+#
+# We mask the service and rfkill-block the radio (systemd-rfkill keeps the block over reboots) rather than set
+# dtoverlay=disable-bt, because we've seen /boot/firmware/config.txt corrupted by edits (see enable_i2c), and
+# this way needs no reboot. A failed step is reported and the function returns 1, but setup continues.
+##############################################################################################################
+enable_bluetooth() {
+    echo_header
+    local failed=() state
+    if [ "$enable_bluetooth" == "Yes" ]; then
+        # Unblock the radio first so that bluetoothd can power the adapter on when it starts
+        sudo rfkill unblock bluetooth || failed+=("rfkill unblock")
+        sudo systemctl unmask bluetooth.service || failed+=("unmask")
+        sudo systemctl enable --now bluetooth.service || failed+=("enable --now")
+        state="on"
+    else
+        sudo systemctl mask --now bluetooth.service || failed+=("mask --now")
+        sudo rfkill block bluetooth || failed+=("rfkill block")
+        state="off"
+    fi
+    if [ ${#failed[@]} -gt 0 ]; then
+        echo "Warning: Bluetooth may not be fully $state. These steps failed: ${failed[*]}"
+        return 1
+    fi
+    echo "Bluetooth is $state."
+}
+
+##############################################################################################################
 # Set hostname to "expidite-<device_id>"
 # The device_id is the wlan0 mac address with the colons removed
 ##############################################################################################################
@@ -1742,6 +1771,7 @@ install_boot_history_service
 enable_wait_for_ntp_sync_at_boot
 set_predictable_network_interface_names
 enable_i2c
+enable_bluetooth
 alias_bcli
 set_hostname
 wait_for_ntp_sync
