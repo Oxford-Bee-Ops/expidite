@@ -89,7 +89,7 @@ exit_if_run_as_root() {
 }
 
 ##############################################################################################################
-# # Ensure passwordless sudo is configured (Raspberry Pi Imager does not do this automatically).
+# Ensure passwordless sudo is configured (Raspberry Pi Imager does not do this automatically).
 ##############################################################################################################
 ensure_passwordless_sudo() {
   echo_header
@@ -136,7 +136,9 @@ sleep_for_ten_seconds() {
     sleep 10
 }
 
-# Function to check pre-requisites
+##############################################################################################################
+# Check pre-requisites.
+##############################################################################################################
 check_prerequisites() {
     echo_header "Check pre-requisites"
     if [ ! -d "$HOME/.expidite" ]; then
@@ -208,9 +210,11 @@ check_prerequisites() {
     fi
 }
 
+##############################################################################################################
 # Get the pip package name for a package installed from a git repository URL. The pip package name (from
 # pyproject.toml) may differ from the git repo name. Falls back to the repo name extracted from the URL if no
 # match is found.
+##############################################################################################################
 get_pip_package_name() {
     local repo_name
     repo_name=$(basename "$1" .git)
@@ -448,12 +452,13 @@ export_system_cfg() {
     fi
 }
 
-# Function to set the LEDs on (if available)
+##############################################################################################################
+# Set the LEDs on (if available).
 # We just need to write "red:blink:0.5" to /.expidite/flags/led_status
+##############################################################################################################
 TMP_FLAGS_DIR="/expidite/tmp/tmp_flags"
 set_leds_start() {
     echo_header
-    # Test whether manage_leds is enabled
     if [ "$manage_leds" != "No" ]; then
         mkdir -p "$TMP_FLAGS_DIR" || { echo "Failed to create flags directory"; }
         echo "red:blink:0.25" > "$TMP_FLAGS_DIR/LED_STATUS" || { echo "Failed to set LED status"; }
@@ -462,13 +467,14 @@ set_leds_start() {
 
 set_leds_end() {
     echo_header
-    # test whether manage_leds is enabled
     if [ "$manage_leds" != "No" ]; then
         echo "red:on" > "$TMP_FLAGS_DIR/LED_STATUS" || { echo "Failed to set LED status"; }
     fi
 }
 
-# Install SSH keys from the ./expidite directory to the ~/.ssh directory
+##############################################################################################################
+# Install SSH keys from the ./expidite directory to the ~/.ssh directory.
+##############################################################################################################
 install_ssh_keys() {
     echo_header "Install SSH keys"
 
@@ -506,8 +512,10 @@ install_ssh_keys() {
     fi
 }
 
-# Function to create a virtual environment if it doesn't already exist
-# The venv location is specified in the system.cfg (venv_dir)
+##############################################################################################################
+# Create a virtual environment if it doesn't already exist.
+# The venv location is specified in the system.cfg (venv_dir).
+##############################################################################################################
 create_and_activate_venv() {
     echo_header
     if [ -z "$venv_dir" ]; then
@@ -540,9 +548,11 @@ create_and_activate_venv() {
     source "$HOME/$venv_dir/bin/activate" || { echo "Failed to activate virtual environment"; exit 1; }
 }
 
-# Function to install OS packages using apt-get
-# We use this rather than conda or uv because we want packages that are optimised for RPi
-# and we want to use the system package manager to install them.
+##############################################################################################################
+# Install OS packages using apt-get
+# We use this rather than conda or uv because we want packages that are optimised for RPi and we want to use
+# the system package manager to install them.
+##############################################################################################################
 install_os_packages() {
     echo_header "Install OS packages"
     sudo apt-get update && sudo apt-get \
@@ -568,7 +578,9 @@ install_os_packages() {
     flag_reboot_required
 }
 
-# Function to install the Uncomplicated Firewall and set appropriate rules.
+##############################################################################################################
+# Install the Uncomplicated Firewall and set appropriate rules.
+##############################################################################################################
 install_ufw() {
     echo_header
     # If enable_firewall="Yes"
@@ -600,7 +612,9 @@ install_ufw() {
     sudo ufw --force enable
 }
 
-# Function to install expidite's RpiCore
+##############################################################################################################
+# Install expidite's RpiCore
+##############################################################################################################
 install_expidite() {
     echo_header "Install expidite from GitHub"
     EXP_HASH_FILE="$HOME/.expidite/flags/expidite-repo-last-hash"
@@ -716,7 +730,9 @@ install_expidite() {
     fi
 }
 
-# Utility function to determine if we're using SSH or HTTPS and format URLs accordingly
+##############################################################################################################
+# Determine if we're using SSH or HTTPS and format URLs accordingly.
+##############################################################################################################
 fix_my_git_repo() {
     local git_repo_url="$1"
     local use_ssh="$2"
@@ -1636,9 +1652,6 @@ install_leds_service() {
 }
 
 ##############################################################################################################
-# Reboot if required
-##############################################################################################################
-##############################################################################################################
 # Take an exclusive lock, so only one installer run is ever in flight.
 #
 # This script is launched from three places - the @reboot crontab entry, the weekly os_update crontab entry,
@@ -1671,6 +1684,9 @@ acquire_installer_lock() {
     echo "Installer lock acquired."
 }
 
+##############################################################################################################
+# Reboot if required
+##############################################################################################################
 reboot_if_required() {
     echo_header
     # Check if reboots are disabled due to too many failures
