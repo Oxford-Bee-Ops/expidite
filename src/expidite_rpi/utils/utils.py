@@ -162,6 +162,24 @@ def reduce_load_advised() -> bool:
 ##############################################################################################################
 # Run a system command and return the output, or throw an exception on bad return code
 ##############################################################################################################
+# Lines of a timed-out command's stderr kept in its error message: enough to show why it hung (e.g. rpicam's
+# "Device timeout detected" when the camera sends no frames) without flooding the warning.
+TIMEOUT_STDERR_TAIL_LINES: int = 10
+
+
+class CommandTimeoutError(RuntimeError):
+    """Raised by run_cmd when a command does not finish within its timeout and is killed."""
+
+
+def _stderr_tail(err: bytes | None) -> str:
+    """Return the last TIMEOUT_STDERR_TAIL_LINES non-blank lines of err, formatted to end an error message."""
+    text = (err or b"").decode("utf-8", errors="replace")
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return ""
+    return "; last stderr: " + " | ".join(lines[-TIMEOUT_STDERR_TAIL_LINES:])
+
+
 def run_cmd(
     cmd: str,
     ignore_errors: bool = False,
@@ -182,7 +200,8 @@ def run_cmd(
             Maximum number of seconds to wait for the command to complete. If None (the default), wait
             indefinitely. If the command does not complete within the timeout, the whole process group is
             killed (so shell-spawned children such as rpicam-vid are terminated, not orphaned) and the
-            command is treated as a failure (return "" if ignore_errors, otherwise raise).
+            command is treated as a failure: return "" if ignore_errors, otherwise raise CommandTimeoutError,
+            whose message ends with the last lines the command wrote to stderr.
 
     Returns:
         str
@@ -216,20 +235,29 @@ def run_cmd(
         )
         try:
             out, err = p.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as timed_out:
             _kill_process_group(p)
             # communicate() again to reap the killed process and drain its pipes. SIGKILL closes the
             # children's pipe ends so this normally returns at once, but bound it anyway: a process wedged
             # in the kernel (e.g. a camera driver in uninterruptible sleep, which only acts on SIGKILL once
             # the syscall returns) would otherwise keep the pipe open and re-hang us here. If the reap also
             # times out we give up on it and free this thread; the leaked child needs a restart/reboot.
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                p.communicate(timeout=10)
-            msg = f"{root_cfg.RAISE_WARN()}Command timed out after {timeout}s and was killed: {cmd}"
+            # Each TimeoutExpired carries the stderr read so far, and communicate() keeps it between calls, so
+            # the reap's stderr (returned or carried by its own timeout) normally holds everything; the first
+            # timeout's stderr is the fallback.
+            err = timed_out.stderr or b""
+            try:
+                _, err = p.communicate(timeout=10)
+            except subprocess.TimeoutExpired as reap_timed_out:
+                err = max(err, reap_timed_out.stderr or b"", key=len)
+            msg = (
+                f"{root_cfg.RAISE_WARN()}Command timed out after {timeout}s and was killed: {cmd}"
+                f"{_stderr_tail(err)}"
+            )
             if ignore_errors:
                 logger.warning(msg)
                 return ""
-            raise RuntimeError(msg) from None
+            raise CommandTimeoutError(msg) from None
 
         if p.returncode != 0:
             if ignore_errors:

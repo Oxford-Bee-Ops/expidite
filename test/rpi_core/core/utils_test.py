@@ -1,4 +1,5 @@
 import datetime as dt
+import subprocess
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -89,6 +90,64 @@ class Test_utils:
         monkeypatch.setattr(utils, "run_cmd", fake_run_cmd)
         utils.run_video_cmd("rpicam-still -o out.jpg", default_duration_s=10.0, margin_s=60.0)
         assert captured["timeout"] == pytest.approx(70.0)
+
+    @pytest.mark.unittest
+    @pytest.mark.parametrize(
+        ("first_stderr", "reap_stderr", "reap_times_out", "suffix"),
+        [
+            (
+                None,
+                b"\n".join(f"line {i}".encode() for i in range(15)) + b"\n\n",
+                False,
+                "; last stderr: " + " | ".join(f"line {i}" for i in range(5, 15)),
+            ),
+            (None, b"", False, ""),
+            (None, None, False, ""),
+            (b"start", b"start\nstill stuck", True, "; last stderr: start | still stuck"),
+            (b"start", None, True, "; last stderr: start"),
+            (None, None, True, ""),
+        ],
+    )
+    def test_run_cmd_timeout_reports_stderr_tail(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        first_stderr: bytes | None,
+        reap_stderr: bytes | None,
+        reap_times_out: bool,
+        suffix: str,
+    ) -> None:
+        """A timed-out command is killed and raises CommandTimeoutError ending with its last stderr lines,
+        taken from the reap, or from the first timeout if the reap also times out with less.
+        """
+        killed: list[int] = []
+
+        class FakePopen:
+            pid = 1234
+
+            def __init__(self, *_args: object, **_kwargs: object) -> None:
+                self.calls = 0
+
+            def communicate(self, timeout: float | None = None) -> tuple[bytes, bytes | None]:
+                self.calls += 1
+                cmd = "rpicam-vid"
+                if self.calls == 1:
+                    raise subprocess.TimeoutExpired(cmd, timeout or 0, stderr=first_stderr)
+                if reap_times_out:
+                    raise subprocess.TimeoutExpired(cmd, timeout or 0, stderr=reap_stderr)
+                return b"", reap_stderr
+
+        monkeypatch.setattr(root_cfg, "ST_MODE", root_cfg.SOFTWARE_TEST_MODE.LIVE)
+        monkeypatch.setattr(root_cfg, "running_on_windows", False)
+        monkeypatch.setattr(subprocess, "Popen", FakePopen)
+        monkeypatch.setattr(utils, "_kill_process_group", lambda p: killed.append(p.pid))
+
+        with pytest.raises(utils.CommandTimeoutError) as excinfo:
+            utils.run_cmd("rpicam-vid -t 1000", timeout=1.0)
+
+        assert killed == [1234]
+        assert str(excinfo.value) == (
+            f"{root_cfg.RAISE_WARN()}Command timed out after 1.0s and was killed: rpicam-vid -t 1000{suffix}"
+        )
 
 
 # Long enough that a healthy check thread always finishes; short enough that a deadlock fails fast.
