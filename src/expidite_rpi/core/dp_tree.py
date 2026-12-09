@@ -105,7 +105,7 @@ class DPtree:
         self._nodes[data_id] = sink
 
         # Build the tree structure by storing the child node with the output index as the key.
-        src_node._dpnode_children[stream_index] = sink
+        src_node._dpnode_children[stream_index] = sink  # pyright: ignore[reportPrivateUsage]
         self._edges.append(Edge(src_node, sink, stream))
 
     def chain(self, *configs: DPnode) -> None:

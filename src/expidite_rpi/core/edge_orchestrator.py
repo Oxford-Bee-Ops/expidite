@@ -106,7 +106,7 @@ class EdgeOrchestrator:
             self.selftracker.set_dpworkers(self._dpworkers)
             # We set the _selftracker as a class variable so that all DPtreeNoes instances can log their
             # performance data
-            DPnode._selftracker = self.selftracker
+            DPnode._selftracker = self.selftracker  # pyright: ignore[reportPrivateUsage]
 
     def status(self) -> dict[str, str]:
         """Return a key-value status describing the state of the EdgeOrchestrator."""

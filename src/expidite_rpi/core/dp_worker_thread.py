@@ -57,7 +57,7 @@ class DPworker(Thread):
         This is used by EdgeOrchestrator to periodically log observability data.
         """
         # We need to traverse all nodes in the tree and call log_sample_data on each node
-        for node in self.dp_tree._nodes.values():
+        for node in self.dp_tree._nodes.values():  # pyright: ignore[reportPrivateUsage]
             node.log_sample_data(sample_period_start_time)
 
     def get_sensor_cfg(self) -> SensorCfg | None:
@@ -151,7 +151,7 @@ class DPworker(Thread):
 
                     # Log the processing time
                     exec_time = api.utc_now() - exec_start_time
-                    dp._scorp_stat(stream.type_id, duration=exec_time.total_seconds())
+                    dp._scorp_stat(stream.type_id, duration=exec_time.total_seconds())  # pyright: ignore[reportPrivateUsage]
                 except Exception:
                     logger.exception(f"{root_cfg.RAISE_WARN()}Error processing files for {self}")
 

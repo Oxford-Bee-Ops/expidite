@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "expidite"
-version = "0.1.345"
+version = "0.1.346"
 description = "Python module to support using Raspberry Pi for scientific data collection"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -146,10 +146,12 @@ ignore = [
     "TRY300",
     "TRY301",
 ]
+fixable = ["ALL"]
 # Rules that we should enforce, but need to fix the code first.
 [tool.ruff.lint.per-file-ignores]
-"test/rpi_core/core/boot_history_test.py" = ["SLF001"]
-"test/rpi_core/core/reboot_test.py" = ["SLF001"]
+# Allow pytest modules to test private members directly.
+"test/**/test_*.py" = ["SLF001"]
+"test/**/*_test.py" = ["SLF001"]
 "src/expidite_rpi/core/config_validator.py" = ["SLF001"]
 "src/expidite_rpi/core/dp_tree.py" = ["SLF001"]
 "src/expidite_rpi/core/dp_worker_thread.py" = ["SLF001"]
@@ -165,21 +167,8 @@ ignore = [
 "src/expidite_rpi/sensors/sensor_sht40.py" = ["UP031"]
 "src/expidite_rpi/utils/rpi_emulator.py" = ["ANN001", "PLW2901"]
 "test/conftest.py" = ["ANN001", "ANN201"]
-"test/rpi_core/core/cloud_connector_append_test.py" = ["SLF001"]
-"test/rpi_core/core/cloud_connector_delta_test.py" = ["SLF001"]
-"test/rpi_core/core/cloud_connector_transient_test.py" = ["SLF001"]
-"test/rpi_core/core/github_installer_test.py" = ["SLF001"]
-"test/rpi_core/core/cloud_journal_test.py" = ["SLF001"]
-"test/rpi_core/core/configuration_test.py" = ["SLF001"]
-"test/rpi_core/core/disk_spool_test.py" = ["SLF001"]
-"test/rpi_core/core/tags_test.py" = ["SLF001"]
 "test/rpi_core/core/review_mode_test.py" = ["ANN001"]
-"test/rpi_core/core/orchestrator_test.py" = ["SLF001"]
-"test/rpi_core/core/utils_test.py" = ["SLF001"]
-"test/rpi_core/management/iot_hub_client_test.py" = ["PT019", "SLF001"]
-"test/rpi_core/management/ssh_tunnel_test.py" = ["SLF001"]
-
-fixable = ["ALL"]
+"test/rpi_core/management/iot_hub_client_test.py" = ["PT019"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
@@ -243,13 +232,16 @@ include = ["src", "test"]
 exclude = ["**/__pycache__"]
 pythonVersion = "3.13"
 typeCheckingMode = "strict"
+# Tests and test tooling may use private members.
+executionEnvironments = [
+    { root = "test", extraPaths = ["src"], reportPrivateUsage = "none" },
+]
 # TODO existing code fails all of these. We should either enable them and fix the errors, or comment them as
 # why we don't want them.
 reportUnnecessaryComparison = "none" # Definitely want this.
 reportAttributeAccessIssue = "none"
 reportConstantRedefinition = "none"
 reportIncompatibleMethodOverride = "none"
-reportPrivateUsage = "none"
 reportMissingParameterType = "none"
 reportMissingTypeStubs = "none"
 reportOptionalMemberAccess = "none"

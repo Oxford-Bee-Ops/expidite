@@ -111,7 +111,7 @@ class RpiCore:
                     continue
                 # Check the device configuration is valid
                 logger.debug(f"Validating device {device.device_id} configuration.")
-                dp_trees = EdgeOrchestrator._safe_call_create_method(
+                dp_trees = EdgeOrchestrator._safe_call_create_method(  # pyright: ignore[reportPrivateUsage]
                     device.dp_trees_create_method, device.dp_trees_create_kwargs
                 )
                 is_valid, errors = config_validator.validate_trees(dp_trees)

@@ -195,7 +195,7 @@ def validate_trees(dptrees: list[DPtree]) -> tuple[bool, list[str]]:
         for dptree in dptrees:
             for rule in RULE_SET:
                 try:
-                    for dpnode in dptree._nodes.values():
+                    for dpnode in dptree._nodes.values():  # pyright: ignore[reportPrivateUsage]
                         success, error_message = rule.validate(dpnode)
                         if not success:
                             is_valid = False
