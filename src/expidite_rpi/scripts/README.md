@@ -57,6 +57,38 @@ Code Deployment → System Configuration → Service Management → Persistence
 - **Network Resilience**: Continues execution despite transient network failures
 - **Graceful Degradation**: Non-fatal errors don't prevent subsequent installation steps
 
+## Status LEDs
+
+Set `manage_leds="Yes"` in `system.cfg` to enable `led-manager.service`. The service reads `/expidite/tmp/tmp_flags/LED_STATUS` and drives green on GPIO 16 and red on GPIO 26 by default. The fleet setting `leds_installed` selects `LedsInstalled.RED_ONLY` or `LedsInstalled.RED_AND_GREEN` (the default). [LED controller](led_control.py) · [Fleet configuration](../core/device_config_objects.py)
+
+### During installation
+
+Both installers write the same patterns. The LEDs display them while `led-manager.service` is running. [Raspberry Pi installer](rpi_installer.sh) · [Pi Zero installer](zero_installer.sh)
+
+| When | What you see | `LED_STATUS` |
+| --- | --- | --- |
+| Installer reaches its start indicator | Red blinks, 0.125 s on / 0.125 s off | `red:blink:0.25` |
+| Installer reaches its end indicator | Solid red | `red:on` |
+
+### During normal operation
+
+| Device state | Red-only hardware | Red + green hardware |
+| --- | --- | --- |
+| DeviceManager starting | Red blinks, 0.25 s on / 0.25 s off | Red blinks, 0.5 s on / 0.5 s off |
+| Wi-Fi connected, internet ping failing | Red blinks, 0.25 s on / 1.75 s off | Green blinks, 0.5 s on / 0.5 s off |
+| Internet ping succeeding | Red blinks, 0.25 s on / 9.75 s off | Solid green |
+| Internet ping succeeding, review mode active | Red blinks, 3 s on / 3 s off | Red blinks, 3 s on / 3 s off |
+| Wi-Fi disconnected after a failed internet ping | Red blinks, 2 s on / 1 s off | Solid red |
+
+With `attempt_wifi_recovery` disabled, DeviceManager stays on the starting pattern because the connectivity timer is disabled. [DeviceManager](../core/device_manager.py)
+
+### Other controller states
+
+- **Solid red** is the fallback when `LED_STATUS` is missing, empty, or unreadable.
+- **Both LEDs off** can be requested with either `red:off` or `green:off`. The controller switches both LEDs off before applying each new status.
+- **Custom blinks** use `color:blink:cycle_seconds:on_seconds`, where the cycle includes both the on and off time. `color:blink:cycle_seconds` uses half the cycle for the on time.
+- **On graceful shutdown**, the controller turns red on. Green can stay lit if it was already on, so both LEDs can be solid after shutdown.
+
 ## Data Flow Architecture
 
 ### Input Sources:
