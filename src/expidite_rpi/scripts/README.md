@@ -65,20 +65,20 @@ Set `manage_leds="Yes"` in `system.cfg` to enable `led-manager.service`. The ser
 
 Both installers write the same patterns. The LEDs display them while `led-manager.service` is running. [Raspberry Pi installer](rpi_installer.sh) · [Pi Zero installer](zero_installer.sh)
 
-| When | What you see | `LED_STATUS` |
-| --- | --- | --- |
-| Installer reaches its start indicator | Red blinks, 0.125 s on / 0.125 s off | `red:blink:0.25` |
-| Installer reaches its end indicator | Solid red | `red:on` |
+| When | Red-only hardware | Red + green hardware | `LED_STATUS` (both) |
+| --- | --- | --- | --- |
+| Installer reaches its start indicator | Red blinks, 0.125 s on / 0.125 s off | Red blinks, 0.125 s on / 0.125 s off. Green off. | `red:blink:0.25` |
+| Installer reaches its end indicator | Solid red | Solid red. Green off. | `red:on` |
 
 ### During normal operation
 
-| Device state | Red-only hardware | Red + green hardware |
-| --- | --- | --- |
-| DeviceManager starting | Red blinks, 0.25 s on / 0.25 s off | Red blinks, 0.5 s on / 0.5 s off |
-| Wi-Fi connected, internet ping failing | Red blinks, 0.25 s on / 1.75 s off | Green blinks, 0.5 s on / 0.5 s off |
-| Internet ping succeeding | Red blinks, 0.25 s on / 9.75 s off | Solid green |
-| Internet ping succeeding, review mode active | Red blinks, 3 s on / 3 s off | Red blinks, 3 s on / 3 s off |
-| Wi-Fi disconnected after a failed internet ping | Red blinks, 2 s on / 1 s off | Solid red |
+| Device state | Red-only hardware | Red + green hardware | `LED_STATUS` (red-only / red + green) |
+| --- | --- | --- | --- |
+| DeviceManager starting | Red blinks, 0.25 s on / 0.25 s off | Red blinks, 0.5 s on / 0.5 s off. Green off. | `red:blink:0.5:0.25` / `red:blink:1.0:0.5` |
+| Wi-Fi connected, internet ping failing | Red blinks, 0.25 s on / 1.75 s off | Green blinks, 0.5 s on / 0.5 s off. Red off. | `red:blink:2.0:0.25` / `green:blink:1.0:0.5` |
+| Internet ping succeeding | Red blinks, 0.25 s on / 9.75 s off | Solid green. Red off. | `red:blink:10.0:0.25` / `green:on` |
+| Internet ping succeeding, review mode active | Red blinks, 3 s on / 3 s off | Red blinks, 3 s on / 3 s off. Green off. | `red:blink:6.0:3.0` (both) |
+| Wi-Fi disconnected after a failed internet ping | Red blinks, 2 s on / 1 s off | Solid red. Green off. | `red:blink:3.0:2.0` / `red:on` |
 
 With `attempt_wifi_recovery` disabled, DeviceManager stays on the starting pattern because the connectivity timer is disabled. [DeviceManager](../core/device_manager.py)
 
