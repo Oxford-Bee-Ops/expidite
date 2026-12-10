@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "expidite"
-version = "0.1.346"
+version = "0.1.347"
 description = "Python module to support using Raspberry Pi for scientific data collection"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -179,6 +179,7 @@ convention = "google"
 ##############################################################################################################
 [tool.mypy]
 python_version = "3.13"
+platform = "linux" # As on the Pis, so Windows and the Linux CI agree. Also set for pyright and ty.
 files = ["src", "test"]
 exclude = [
     "build",
@@ -232,6 +233,7 @@ warn_unused_ignores = false
 include = ["src", "test"]
 exclude = ["**/__pycache__"]
 pythonVersion = "3.13"
+pythonPlatform = "Linux" # As on the Pis, so Windows and the Linux CI agree.
 typeCheckingMode = "strict"
 # Tests and test tooling may use private members.
 executionEnvironments = [
@@ -261,6 +263,7 @@ reportUnnecessaryIsInstance = "none"
 include = ["src", "test"]
 [tool.ty.environment]
 python-version = "3.13"
+python-platform = "linux" # As on the Pis, so Windows and the Linux CI agree.
 [tool.ty.rules]
 # Turn on every rule, including those off by default, and make warnings errors. Rules a ty upgrade adds are on
 # straight away, so an upgrade may need fixes or a new "ignore" line here.

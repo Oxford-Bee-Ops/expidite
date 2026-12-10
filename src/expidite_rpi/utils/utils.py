@@ -135,7 +135,7 @@ def reduce_load_advised() -> bool:
         if (now - last_temp_check).total_seconds() < CHECK_INTERVAL_S:
             return last_temp_check_outcome
 
-        cpu_readings = psutil.sensors_temperatures().get("cpu_thermal")  # type: ignore
+        cpu_readings = psutil.sensors_temperatures().get("cpu_thermal")
         cpu_temp = cpu_readings[0].current if cpu_readings else 0
 
         cpu_too_hot = cpu_temp > HIGH_TEMPERATURE_THRESHOLD
@@ -299,7 +299,7 @@ def _kill_process_group(p: "subprocess.Popen[bytes]") -> None:
         return
     # os.killpg / os.getpgid / signal.SIGKILL are POSIX-only; this branch only runs on Linux.
     with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(os.getpgid(p.pid), signal.SIGKILL)  # type: ignore
+        os.killpg(os.getpgid(p.pid), signal.SIGKILL)
 
 
 # Default duration (seconds) assumed for a video/still command that does not specify a "-t" timeout.
@@ -352,7 +352,7 @@ def get_current_user() -> str:
         try:
             import pwd
 
-            return pwd.getpwuid(os.getuid()).pw_name  # type: ignore
+            return pwd.getpwuid(os.getuid()).pw_name
         except Exception as e:
             return f"Error retrieving user: {e}"
 

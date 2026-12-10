@@ -60,7 +60,7 @@ class SHT31(Sensor):
         cTemp: float
         humidity: float
 
-        if root_cfg.running_on_linux:
+        if root_cfg.running_on_rpi:
             import smbus2 as smbus
 
             with smbus.SMBus(1) as bus:
@@ -80,7 +80,7 @@ class SHT31(Sensor):
                 humidity = 100 * (data[3] * 256 + data[4]) / 65535.0
 
         else:
-            # Test mode on windows
+            # Test mode on a machine that isn't a Pi, so has no I2C bus
             assert root_cfg.ST_MODE == root_cfg.SOFTWARE_TEST_MODE.TESTING, "Test mode not set"
             cTemp = 25.0
             humidity = 50.0

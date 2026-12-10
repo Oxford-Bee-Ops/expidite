@@ -384,7 +384,7 @@ class DeviceHealth(Sensor):
             ssid = ""
             signal_strength = ""
             if root_cfg.running_on_rpi:
-                cpu_temp = str(psutil.sensors_temperatures()["cpu_thermal"][0].current)  # type: ignore
+                cpu_temp = str(psutil.sensors_temperatures()["cpu_thermal"][0].current)
                 fan_rpm = read_fan_rpm(COOLING_FAN_SYSFS_DIR, root_cfg.FAN_ZERO_RPM_RECHECK_SECONDS)
 
                 # Get the connected SSID
