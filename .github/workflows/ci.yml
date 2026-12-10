@@ -22,10 +22,10 @@ jobs:
     # GitHub cannot start a workflow for one author's pull requests only, so every pull request starts this
     # one and the job is skipped (at no cost) unless Dependabot opened it.
     if: github.event_name != 'pull_request' || github.event.pull_request.user.login == 'dependabot[bot]'
-    # Windows, because that is where developers run these checks and tests. On Linux that is not a Raspberry
-    # Pi the package assumes it is in the Docker image (/app, /run/secrets), which a runner is not.
-    runs-on: windows-latest
-    timeout-minutes: 30
+    # Linux, because it starts faster and costs less per minute than Windows. Developers run the same checks
+    # on Windows with check.cmd, so both are covered.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
@@ -42,7 +42,7 @@ jobs:
 
       - name: Install dependencies
         id: install
-        # Not "uv sync": that resolves for every platform, so it has to build systemd-python (Linux only, and
+        # Not "uv sync": that resolves for every platform, so it has to build systemd-python (for the Pis, and
         # published without wheels), which fails without libsystemd.
         run: uv pip install -e ".[dev]"
 

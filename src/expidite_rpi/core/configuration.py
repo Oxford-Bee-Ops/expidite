@@ -148,49 +148,36 @@ my_device_id = my_mac.replace(":", "")
 
 ##############################################################################################################
 #
-# Platform-dependent directory structure
+# Platform-dependent directory structure.
 #
 ##############################################################################################################
-if running_on_windows or running_on_macos:
-    # Set paths for development mode where we're running everything locally on a laptop or desktop
+if running_on_rpi:
+    # Check we're not running in the root context.
     HOME_DIR: Path = Path.home()
-    CODE_DIR: Path = Path(__file__).parent.parent.parent.parent.parent
+    CODE_DIR: Path = Path(__file__).parent.parent.parent
     SC_CODE_DIR: Path = CODE_DIR / "expidite"
-    CFG_DIR: Path = HOME_DIR / ".expidite"
-    # We use a time string in the root_working_dir to avoid clashes when running multiple instances of RpiCore
-    # on the same machine
-    ROOT_WORKING_DIR: Path = Path(tempfile.gettempdir()) / "expidite" / api.utc_to_fname_str()
-    DIAGS_DIR: Path = HOME_DIR / "expidite-diags"
-    # In development mode persistence doesn't matter; keep the spool inside the per-run working dir so
-    # concurrent test runs stay isolated.
-    SPOOL_DIR: Path = ROOT_WORKING_DIR / "spool"
-    assert HOME_DIR is not None, f"No 'code' directory found in path {Path.cwd()}"
-
-elif running_on_rpi:
-    # Check we're not running in the root context
-    HOME_DIR = Path.home()
-    CODE_DIR = Path(__file__).parent.parent.parent
-    SC_CODE_DIR = CODE_DIR / "expidite"
-    CFG_DIR = HOME_DIR / ".expidite"  # In the base user directory on the RPi
-    ROOT_WORKING_DIR = Path("/expidite")
-    DIAGS_DIR = Path("/expidite-diags")
+    CFG_DIR: Path = HOME_DIR / ".expidite"  # In the base user directory on the RPi.
+    ROOT_WORKING_DIR: Path = Path("/expidite")
+    DIAGS_DIR: Path = Path("/expidite-diags")
     # On persistent storage (created by rpi_installer.sh) so spooled data survives reboot; /expidite is a
     # tmpfs on SD-card devices.
-    SPOOL_DIR = Path("/expidite-spool")
-    utils_clean.create_root_working_dir(ROOT_WORKING_DIR)
-
-elif running_on_linux:
-    # This is Docker on Linux
-    HOME_DIR = Path("/app")
-    CODE_DIR = Path("/app")
-    SC_CODE_DIR = Path("/app")
-    CFG_DIR = Path("/run/secrets")
-    ROOT_WORKING_DIR = Path("/expidite")
-    DIAGS_DIR = Path("/expidite-diags")  # Deliberately separate, so that it survives reboot.
-    SPOOL_DIR = Path("/expidite-spool")  # Deliberately separate, so that it survives reboot.
+    SPOOL_DIR: Path = Path("/expidite-spool")
     utils_clean.create_root_working_dir(ROOT_WORKING_DIR)
 else:
-    raise NotImplementedError("Unknown platform: " + platform.platform())
+    # Set paths for development mode where we're running everything locally: a laptop or desktop (Windows,
+    # macOS or Linux), or a CI runner.
+    HOME_DIR = Path.home()
+    CODE_DIR = Path(__file__).parent.parent.parent.parent.parent
+    SC_CODE_DIR = CODE_DIR / "expidite"
+    CFG_DIR = HOME_DIR / ".expidite"
+    # We use a time string in the root_working_dir to avoid clashes when running multiple instances of RpiCore
+    # on the same machine.
+    ROOT_WORKING_DIR = Path(tempfile.gettempdir()) / "expidite" / api.utc_to_fname_str()
+    DIAGS_DIR = HOME_DIR / "expidite-diags"
+    # In development mode persistence doesn't matter; keep the spool inside the per-run working dir so
+    # concurrent test runs stay isolated.
+    SPOOL_DIR = ROOT_WORKING_DIR / "spool"
+    assert HOME_DIR is not None, f"No 'code' directory found in path {Path.cwd()}"
 
 TMP_DIR: Path = ROOT_WORKING_DIR / "tmp"
 LOG_DIR: Path = ROOT_WORKING_DIR / "logs"

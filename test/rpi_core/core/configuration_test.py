@@ -35,7 +35,7 @@ class Test_platform_detection:
     MACOS = ("macOS-26.5.1-arm64-arm-64bit-Mach-O", "Darwin", "mac-studio")
     MACOS_FALLBACK = ("Darwin-25.0.0-arm64-arm-64bit", "Darwin", "mac-studio")
     RPI = ("Linux-6.6.51+rpt-rpi-2712-aarch64-with-glibc2.36", "Linux", "bee-ops-1")
-    DOCKER = ("Linux-6.8.0-45-generic-x86_64-with-glibc2.39", "Linux", "container")
+    LINUX = ("Linux-6.8.0-45-generic-x86_64-with-glibc2.39", "Linux", "linux-desktop")
     AZURE = ("Linux-6.8.0-1017-azure-x86_64-with-glibc2.39", "Linux", "fv-az123-456")
 
     @pytest.mark.unittest
@@ -52,7 +52,7 @@ class Test_platform_detection:
     def test_every_platform_is_recognised(self) -> None:
         logger.info("Run test_every_platform_is_recognised test")
         assert root_cfg._detect_platform(*self.WINDOWS).windows is True
-        assert root_cfg._detect_platform(*self.DOCKER) == root_cfg._PlatformFlags(linux=True)
+        assert root_cfg._detect_platform(*self.LINUX) == root_cfg._PlatformFlags(linux=True)
         assert root_cfg._detect_platform(*self.RPI).rpi is True
         # The Azure runners are Linux, so they are detected as such; the fv-az node check is the fallback.
         assert root_cfg._detect_platform(*self.AZURE).linux is True
@@ -91,8 +91,9 @@ class Test_platform_detection:
         # The directory block runs at import; on this machine one of these is the branch that was taken.
         assert root_cfg.ROOT_WORKING_DIR.exists()
         assert root_cfg.TMP_DIR.exists()
-        if root_cfg.running_on_windows or root_cfg.running_on_macos:
-            # Development mode: a per-run working dir under the system temp dir, spool inside it.
+        if not root_cfg.running_on_rpi:
+            # Development mode (Windows, macOS or Linux): a per-run working dir under the system temp dir,
+            # spool inside it.
             assert root_cfg.ROOT_WORKING_DIR.is_relative_to(Path(tempfile.gettempdir()))
             assert root_cfg.SPOOL_DIR.is_relative_to(root_cfg.ROOT_WORKING_DIR)
 

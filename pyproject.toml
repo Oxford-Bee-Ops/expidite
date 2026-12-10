@@ -42,7 +42,8 @@ dependencies = [
     "sensirion_i2c_sht==0.4.0",
     "smbus2==0.6.1",
     "websockets==17.4",
-    'systemd-python==235; sys_platform == "linux"',
+    # Only the Raspberry Pis (ARM) use the journal; skipping it elsewhere spares building it from source.
+    'systemd-python==235; sys_platform == "linux" and platform_machine != "x86_64"',
 ]
 
 [project.urls]
