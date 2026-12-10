@@ -42,10 +42,11 @@ class DeviceState(IntEnum):
 
 
 class DeviceManager:
-    """Manages LED & Wifi status if configured to do so in my_device (DeviceCfg):
-    - manage_wifi: bool = True
-    - manage_leds: bool = True
-    """  # noqa: D415
+    """Manages Wifi and the LED status indicator, if configured to do so:
+    - Wifi recovery: attempt_wifi_recovery in the fleet config (DeviceCfg).
+    - LEDs: manage_leds in system.cfg (SystemCfg). The installers set up led-manager.service, which shows
+      the LED status, only if it is "Yes".
+    """
 
     def __init__(self) -> None:
         if not root_cfg.system_cfg.is_valid:

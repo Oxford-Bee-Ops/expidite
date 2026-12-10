@@ -190,12 +190,12 @@ class SystemCfg(BaseSettings):
     # (ie will expand to "$HOME/$venv_dir").
     # This will be created if it does not exist.
     venv_dir: str = "venv"
+    # Manage the LED status indicator.
+    manage_leds: str = "Yes"
     # The branch of expidite code to use.
     expidite_git_branch: str = "main"
     # Pydantic-settings helper
     model_config = SettingsConfigDict(extra="ignore")
-    # Manage the LED status indicator
-    manage_leds: str = "Yes"
 
     ##########################################################################################################
     # On-demand SSH tunnel settings (see docs/ssh-tunnel-protocol.md)

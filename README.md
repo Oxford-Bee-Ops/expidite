@@ -163,7 +163,7 @@ KE=keys.env; SC=system.cfg; FC=Fleet config
 | SD card wear                  | SC:`enable_volatile_logs`                       | "Yes" | Make logging volatile so that it is written to memory rather than the SD card to reduce wear; logs will be lost over reboot as a result but important logs are streamed to cloud storage in real time. 
 | Install a virtual environment | SC:`venv_dir`                                   | "venv" | Uses uv to install a venv unless one already exists at this location
 | Firewall                      | SC:`enable_firewall`                            | "Yes" | Installs and configures UFW (Uncomplicated Firewall)
-| Manage LEDs                   | SC:`manage_leds`                                | "Yes" | Manage the LED status indicator; set to "No" if you want to manage LEDs differently
+| Manage LEDs                   | SC:`manage_leds`                                | "Yes" | Shows the device's status on the LEDs (GPIO 16 green, GPIO 26 red). Leave it off if you want to manage the LEDs differently.
 | Enable I2C                    | SC:`enable_i2c`                                 | "Yes" | Enables the I2C interfaces for connecting I2C-based sensors
 | Bluetooth                     | SC:`enable_bluetooth`                           | "Yes" | Enables Bluetooth
 

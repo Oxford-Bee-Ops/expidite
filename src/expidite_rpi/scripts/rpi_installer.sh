@@ -452,13 +452,14 @@ export_system_cfg() {
 }
 
 ##############################################################################################################
-# Set the LEDs on (if available).
-# We just need to write "red:blink:0.5" to /.expidite/flags/led_status
+# Show on the LEDs that the installer is running (fast red blink) and then that it has finished (red on), if
+# system.cfg sets manage_leds="Yes". led_control.py (led-manager.service) shows what is written to
+# $TMP_FLAGS_DIR/LED_STATUS.
 ##############################################################################################################
 TMP_FLAGS_DIR="/expidite/tmp/tmp_flags"
 set_leds_start() {
     echo_header
-    if [ "$manage_leds" != "No" ]; then
+    if [ "$manage_leds" == "Yes" ]; then
         mkdir -p "$TMP_FLAGS_DIR" || { echo "Failed to create flags directory"; }
         echo "red:blink:0.25" > "$TMP_FLAGS_DIR/LED_STATUS" || { echo "Failed to set LED status"; }
     fi
@@ -466,7 +467,7 @@ set_leds_start() {
 
 set_leds_end() {
     echo_header
-    if [ "$manage_leds" != "No" ]; then
+    if [ "$manage_leds" == "Yes" ]; then
         echo "red:on" > "$TMP_FLAGS_DIR/LED_STATUS" || { echo "Failed to set LED status"; }
     fi
 }
@@ -1608,33 +1609,87 @@ make_persistent() {
 }
 
 ##############################################################################################################
-# Manage LEDs based on system.cfg settings
-# Check /etc/systemd/system/led-manager.service exists - and if not create it
-# Enable and reload service.
+# Install led-manager.service if system.cfg sets manage_leds="Yes", otherwise remove it.
+#
+# The service file is generated here (not a static template) because it needs venv_dir from system.cfg. It is
+# rewritten, and the service restarted, only when it differs from what is generated, so a change to venv_dir
+# or to this function reaches devices on which the service is already installed.
+#
+# A matching file does not prove that the service is set up: every run makes sure it is enabled and running,
+# or stopped and removed, so that a step that failed on one run is tried again on the next.
+#
+# The service must not be left behind when LED management is turned off: nothing would then write
+# LED_STATUS, and led_control.py shows solid red when that file is missing. Stopping led_control.py also
+# leaves the red LED on, until the next reboot. GPIO 16 and 26 are left alone, because "No" may mean that
+# something else drives them.
 ##############################################################################################################
 install_leds_service() {
     echo_header
-    if [ "$manage_leds" != "No" ]; then
-        if [ -f "/etc/systemd/system/led-manager.service" ]; then
-            echo "led-manager.service already exists."
-        elif [ ! -f "$HOME/$venv_dir/scripts/led_control.py" ]; then
-            echo "Error: led_control.py script not found in $HOME/$venv_dir/scripts/"
-        elif [ ! -f "$HOME/$venv_dir/scripts/led-manager.service" ]; then
-            echo "Error: led-manager.service file not found in $HOME/$venv_dir/scripts/"
-        else
-            # Create the led-manager.service by copying the led-manager.service file from the scripts
-            # directory.
-            sudo cp "$HOME/$venv_dir/scripts/led-manager.service" /etc/systemd/system/led-manager.service
+    if [ "$manage_leds" == "Yes" ]; then
+        local service_file="/etc/systemd/system/led-manager.service"
+        local led_script="$HOME/$venv_dir/scripts/led_control.py"
+        local unit
+        # led_control.py uses only the standard library, so it runs with the system Python.
+        unit=$(cat << EOF
+[Unit]
+Description=LED Manager Service
+After=multi-user.target
 
-            # Enable and start the led-manager service
-            sudo systemctl daemon-reload
-            sudo systemctl enable led-manager.service
-            sudo systemctl restart led-manager.service || { echo "Failed to start led-manager.service"; exit 1; }
-            echo "led-manager.service enabled and started."
+[Service]
+User=$(id -un)
+ExecStart=/usr/bin/python3 $led_script
+Restart=on-failure
+RestartSec=2
+LimitNOFILE=1024
+
+[Install]
+WantedBy=multi-user.target
+EOF
+)
+        if [ ! -f "$led_script" ]; then
+            echo "Error: led_control.py script not found in $HOME/$venv_dir/scripts/"
+            return
         fi
+        if [ -f "$service_file" ] && [ "$(cat "$service_file")" == "$unit" ]; then
+            echo "led-manager.service file is up to date."
+        else
+            printf '%s\n' "$unit" | sudo tee "$service_file" > /dev/null
+            sudo systemctl daemon-reload
+            sudo systemctl restart led-manager.service || { echo "Failed to start led-manager.service"; exit 1; }
+            echo "led-manager.service file written and the service restarted."
+        fi
+        # Does nothing if the service is already enabled and running.
+        if ! sudo systemctl enable --now led-manager.service; then
+            echo "Warning: failed to enable and start led-manager.service; the next run tries again."
+            return 1
+        fi
+        echo "led-manager.service is enabled and running."
     else
-        echo "LED management is disabled."
+        echo "LED management is not enabled in system.cfg."
+        remove_leds_service
     fi
+}
+
+remove_leds_service() {
+    local service_file="/etc/systemd/system/led-manager.service"
+
+    # Ask systemd as well as looking for the file, so that a service running without its file is stopped.
+    if [ ! -f "$service_file" ] && ! systemctl is-active --quiet led-manager.service; then
+        echo "led-manager.service is not installed; nothing to remove."
+        return
+    fi
+
+    # Stopping a service that is not running succeeds. If the stop fails, keep the file, so that the next run
+    # finds the service and tries again.
+    if ! sudo systemctl stop led-manager.service; then
+        echo "Warning: failed to stop led-manager.service; leaving it for the next run to try again."
+        return 1
+    fi
+    # A failed disable leaves only a link to the removed file, which systemd cannot start.
+    sudo systemctl disable led-manager.service || echo "Warning: failed to disable led-manager.service"
+    sudo rm -f "$service_file"
+    sudo systemctl daemon-reload
+    echo "led-manager.service removed."
 }
 
 ##############################################################################################################

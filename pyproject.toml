@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "expidite"
-version = "0.1.347"
+version = "0.1.348"
 description = "Python module to support using Raspberry Pi for scientific data collection"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -80,7 +80,6 @@ where = ["src"]
 "scripts" = [
     "src/expidite_rpi/scripts/*.py",
     "src/expidite_rpi/scripts/*.sh",
-    "src/expidite_rpi/scripts/*.service",
     "src/expidite_rpi/scripts/README.md",
 ]
 
