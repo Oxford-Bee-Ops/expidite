@@ -1,5 +1,7 @@
 import datetime as dt
+import shlex
 import subprocess
+import sys
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -56,22 +58,31 @@ class Test_utils:
 
     @pytest.mark.unittest
     def test_run_video_cmd_uses_command_duration(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """run_video_cmd should derive its timeout from the command's own -t (milliseconds)."""
+        """run_video_cmd should derive its timeout from the command's own -t (milliseconds), and pass on
+        cpu_usage.
+        """
         captured: dict[str, float | None] = {}
+        usages: list[utils.CmdCpuUsage | None] = []
 
         def fake_run_cmd(
             cmd: str,
             ignore_errors: bool = False,
             grep_strs: list[str] | None = None,
             timeout: float | None = None,
+            *,
+            cpu_usage: utils.CmdCpuUsage | None = None,
         ) -> str:
             captured["timeout"] = timeout
+            usages.append(cpu_usage)
             return ""
 
         monkeypatch.setattr(utils, "run_cmd", fake_run_cmd)
-        utils.run_video_cmd("rpicam-vid -o out.mp4 -t 180000", margin_s=60.0)
+        usage = utils.CmdCpuUsage()
+        utils.run_video_cmd("rpicam-vid -o out.mp4 -t 180000", margin_s=60.0, cpu_usage=usage)
         # 180000ms = 180s, plus the 60s margin.
         assert captured["timeout"] == pytest.approx(240.0)
+        assert usages == [usage]
+        assert usages[0] is usage
 
     @pytest.mark.unittest
     def test_run_video_cmd_falls_back_to_default_when_no_t(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -83,6 +94,8 @@ class Test_utils:
             ignore_errors: bool = False,
             grep_strs: list[str] | None = None,
             timeout: float | None = None,
+            *,
+            cpu_usage: utils.CmdCpuUsage | None = None,
         ) -> str:
             captured["timeout"] = timeout
             return ""
@@ -125,6 +138,10 @@ class Test_utils:
             pid = 1234
 
             def __init__(self, *_args: object, **_kwargs: object) -> None:
+                pass
+
+        class FakeReaper:
+            def __init__(self, *_args: object) -> None:
                 self.calls = 0
 
             def communicate(self, timeout: float | None = None) -> tuple[bytes, bytes | None]:
@@ -136,9 +153,13 @@ class Test_utils:
                     raise subprocess.TimeoutExpired(cmd, timeout or 0, stderr=reap_stderr)
                 return b"", reap_stderr
 
+            def close(self) -> None:
+                pass
+
         monkeypatch.setattr(root_cfg, "ST_MODE", root_cfg.SOFTWARE_TEST_MODE.LIVE)
         monkeypatch.setattr(root_cfg, "running_on_windows", False)
         monkeypatch.setattr(subprocess, "Popen", FakePopen)
+        monkeypatch.setattr(utils, "_CommandReaper", FakeReaper)
         monkeypatch.setattr(utils, "_kill_process_group", lambda p: killed.append(p.pid))
 
         with pytest.raises(utils.CommandTimeoutError) as excinfo:
@@ -148,6 +169,144 @@ class Test_utils:
         assert str(excinfo.value) == (
             f"{root_cfg.RAISE_WARN()}Command timed out after 1.0s and was killed: rpicam-vid -t 1000{suffix}"
         )
+
+
+# CPU seconds each burner command spends spinning: long enough to stand well clear of a shell's own few
+# milliseconds and the clock's granularity, short enough to keep the tests quick.
+BURN_CPU_S = 0.3
+# The share of BURN_CPU_S a burner must be seen to use, allowing for the clock's granularity.
+BURN_TOLERANCE = 0.9
+
+# run_cmd reads CPU usage with os.wait4, which Windows does not have; there the usage is always None.
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="run_cmd reports no CPU usage on Windows")
+
+
+def _burn_cmd(cpu_s: float = BURN_CPU_S) -> str:
+    """Return a shell command that spins for cpu_s seconds of CPU time and then prints "burnt"."""
+    code = (
+        "import time\n"
+        "start = time.process_time()\n"
+        f"while time.process_time() - start < {cpu_s}:\n"
+        "    pass\n"
+        "print('burnt')\n"
+    )
+    return f"{shlex.quote(sys.executable)} -c {shlex.quote(code)}"
+
+
+def _total_cpu_s(usage: utils.CmdCpuUsage) -> float:
+    """Return the user plus system CPU time in usage, which must have been filled in."""
+    assert usage.user_cpu_s is not None
+    assert usage.system_cpu_s is not None
+    return usage.user_cpu_s + usage.system_cpu_s
+
+
+@pytest.fixture
+def live_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run commands for real rather than through the test-mode stub."""
+    monkeypatch.setattr(root_cfg, "ST_MODE", root_cfg.SOFTWARE_TEST_MODE.LIVE)
+
+
+@pytest.mark.usefixtures("live_mode")
+class Test_run_cmd_cpu_usage:
+    @posix_only
+    @pytest.mark.unittest
+    def test_reports_a_cpu_burning_command(self) -> None:
+        """The command's CPU time is reported, and its output is returned as usual."""
+        usage = utils.CmdCpuUsage()
+
+        assert utils.run_cmd(_burn_cmd(), cpu_usage=usage) == "burnt"
+
+        assert _total_cpu_s(usage) >= BURN_CPU_S * BURN_TOLERANCE
+
+    @posix_only
+    @pytest.mark.unittest
+    def test_counts_the_shells_children(self) -> None:
+        """The shell must start two burners as its own children, and wait for each: both are counted."""
+        usage = utils.CmdCpuUsage()
+
+        assert utils.run_cmd(f"{_burn_cmd()}; {_burn_cmd()}", cpu_usage=usage) == "burnt\nburnt"
+
+        assert _total_cpu_s(usage) >= 2 * BURN_CPU_S * BURN_TOLERANCE
+
+    @posix_only
+    @pytest.mark.unittest
+    def test_excludes_other_children(self) -> None:
+        """A child of this process that finishes while the command runs is not counted, as it would be in
+        the change in getrusage(RUSAGE_CHILDREN).
+        """
+        usage = utils.CmdCpuUsage()
+        other_finished = Event()
+
+        def run_other_child() -> None:
+            subprocess.run(_burn_cmd(), shell=True, check=True, capture_output=True)
+            other_finished.set()
+
+        other = Thread(target=run_other_child, daemon=True)
+        other.start()
+        utils.run_cmd("sleep 2", cpu_usage=usage)
+        other.join(THREAD_JOIN_TIMEOUT_S)
+
+        assert other_finished.is_set(), "The other child did not finish while the command ran"
+        assert _total_cpu_s(usage) < BURN_CPU_S / 3
+
+    @posix_only
+    @pytest.mark.unittest
+    @pytest.mark.parametrize(("exit_cmd", "return_code"), [("exit 3", 3), ("kill -KILL $$", -9)])
+    def test_reports_a_failing_command(self, exit_cmd: str, return_code: int) -> None:
+        """A command that exits non-zero, or is killed by a signal, fails with the return code Popen would
+        give, and its usage is still reported.
+        """
+        usage = utils.CmdCpuUsage()
+
+        with pytest.raises(RuntimeError, match=f"Return code: {return_code},"):
+            utils.run_cmd(f"{_burn_cmd()}; {exit_cmd}", cpu_usage=usage)
+        assert _total_cpu_s(usage) >= BURN_CPU_S * BURN_TOLERANCE
+
+        usage = utils.CmdCpuUsage()
+        assert utils.run_cmd(f"{_burn_cmd()}; {exit_cmd}", ignore_errors=True, cpu_usage=usage) == ""
+        assert _total_cpu_s(usage) >= BURN_CPU_S * BURN_TOLERANCE
+
+    @posix_only
+    @pytest.mark.unittest
+    @pytest.mark.parametrize("ignore_errors", [False, True])
+    def test_timed_out_command_is_killed_and_reaped(
+        self, monkeypatch: pytest.MonkeyPatch, ignore_errors: bool
+    ) -> None:
+        """A timed-out command is killed, its stderr reported, and the shell reaped with its usage."""
+        started: list[subprocess.Popen[bytes]] = []
+
+        class RecordingReaper(utils._CommandReaper):
+            def __init__(self, p: subprocess.Popen[bytes], cpu_usage: utils.CmdCpuUsage | None) -> None:
+                super().__init__(p, cpu_usage)
+                started.append(p)
+
+        monkeypatch.setattr(utils, "_CommandReaper", RecordingReaper)
+        usage = utils.CmdCpuUsage()
+        cmd = "echo started >&2; sleep 30"
+
+        start = time.monotonic()
+        if ignore_errors:
+            assert utils.run_cmd(cmd, ignore_errors=True, timeout=0.5, cpu_usage=usage) == ""
+        else:
+            with pytest.raises(utils.CommandTimeoutError) as excinfo:
+                utils.run_cmd(cmd, timeout=0.5, cpu_usage=usage)
+            assert str(excinfo.value).endswith(f"was killed: {cmd}; last stderr: started")
+        elapsed = time.monotonic() - start
+
+        assert elapsed < 5.0, f"run_cmd took {elapsed:.1f}s to give up on a 0.5s timeout"
+        assert [p.returncode for p in started] == [-9], "The killed shell was not reaped"
+        assert usage.user_cpu_s is not None
+        assert usage.system_cpu_s is not None
+
+    @pytest.mark.unittest
+    def test_stub_reports_no_usage(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """In test mode the command is stubbed out, so there is no usage, even in a reused CmdCpuUsage."""
+        monkeypatch.setattr(root_cfg, "ST_MODE", root_cfg.SOFTWARE_TEST_MODE.TESTING)
+        usage = utils.CmdCpuUsage(user_cpu_s=1.0, system_cpu_s=2.0)
+
+        utils.run_cmd("echo hello", ignore_errors=True, cpu_usage=usage)
+
+        assert usage == utils.CmdCpuUsage()
 
 
 # Long enough that a healthy check thread always finishes; short enough that a deadlock fails fast.
