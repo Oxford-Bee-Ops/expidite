@@ -4,11 +4,8 @@ import contextlib
 import datetime as dt
 import os
 import re
-import selectors
 import signal
 import subprocess
-import time
-from dataclasses import dataclass
 from datetime import UTC
 from pathlib import Path
 from threading import Lock, Timer
@@ -183,116 +180,11 @@ def _stderr_tail(err: bytes | None) -> str:
     return "; last stderr: " + " | ".join(lines[-TIMEOUT_STDERR_TAIL_LINES:])
 
 
-@dataclass
-class CmdCpuUsage:
-    """The CPU time used by a command, filled in by run_cmd or run_video_cmd when passed as cpu_usage.
-
-    The times cover the shell that ran the command and every process the shell waited for: the command itself
-    and any children it waited for, but no other child of this Python process. Both are None on Windows, in
-    test mode, and when the command could not be reaped (it is still running after a timeout). A timed-out
-    command's process group is killed, so the shell dies without waiting for its children and their time is
-    lost; only the shell's own time (which is the command's, if the shell ran it in place) is counted.
-    """
-
-    user_cpu_s: float | None = None
-    system_cpu_s: float | None = None
-
-
-# Bytes read at a time from a command's stdout or stderr, as Popen.communicate() reads.
-_PIPE_READ_SIZE = 32768
-# Longest sleep between checks while waiting, with a timeout, for a command to exit, as Popen.wait() uses.
-_REAP_POLL_MAX_S = 0.05
-
-
-class _CommandReaper:
-    """Popen.communicate() for POSIX that reaps the process with os.wait4, which returns its CPU usage.
-
-    communicate() reaps the process with waitpid, after which the kernel's record of its CPU usage is gone.
-    This reads stdout and stderr itself, then reaps with wait4 and sets p.returncode as communicate() would.
-    Like communicate() it can be called again after a timeout: output read so far is kept, and each
-    TimeoutExpired carries all the stderr read so far.
-    """
-
-    def __init__(self, p: "subprocess.Popen[bytes]", cpu_usage: CmdCpuUsage | None) -> None:
-        self._p = p
-        self._cpu_usage = cpu_usage
-        self._out = bytearray()
-        self._err = bytearray()
-        self._selector = selectors.DefaultSelector()
-        self._pipes_open = 0
-        for pipe, buffer in ((p.stdout, self._out), (p.stderr, self._err)):
-            assert pipe is not None
-            self._selector.register(pipe, selectors.EVENT_READ, (pipe, buffer))
-            self._pipes_open += 1
-
-    def communicate(self, timeout: float | None = None) -> tuple[bytes, bytes]:
-        """Read stdout and stderr to their end, then reap the process; raise TimeoutExpired after timeout."""
-        deadline = None if timeout is None else time.monotonic() + timeout
-        while self._pipes_open:
-            remaining = None if deadline is None else self._remaining(deadline, timeout)
-            for key, _ in self._selector.select(remaining):
-                pipe, buffer = key.data
-                chunk = os.read(key.fd, _PIPE_READ_SIZE)
-                if chunk:
-                    buffer.extend(chunk)
-                else:
-                    self._selector.unregister(pipe)
-                    pipe.close()
-                    self._pipes_open -= 1
-        self._selector.close()
-        if self._p.returncode is None:
-            self._reap(deadline, timeout)
-        return bytes(self._out), bytes(self._err)
-
-    def close(self) -> None:
-        """Release the pipes and the selector of a process that is being given up on."""
-        self._selector.close()
-        for pipe in (self._p.stdout, self._p.stderr):
-            if pipe is not None:
-                pipe.close()
-
-    def _remaining(self, deadline: float, timeout: float | None) -> float:
-        """Return the seconds left before deadline, or raise TimeoutExpired if there are none."""
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise subprocess.TimeoutExpired(
-                self._p.args, timeout or 0, output=bytes(self._out), stderr=bytes(self._err)
-            )
-        return remaining
-
-    def _reap(self, deadline: float | None, timeout: float | None) -> None:
-        """Wait for the process to exit and reap it, recording its exit code and CPU usage."""
-        pid = self._p.pid
-        try:
-            if deadline is None:
-                _, status, usage = os.wait4(pid, 0)
-            else:
-                # wait4 cannot time out, so poll it, sleeping a little longer each time as Popen.wait() does.
-                delay = 0.0005
-                while True:
-                    reaped, status, usage = os.wait4(pid, os.WNOHANG)
-                    if reaped:
-                        break
-                    delay = min(delay * 2, self._remaining(deadline, timeout), _REAP_POLL_MAX_S)
-                    time.sleep(delay)
-        except ChildProcessError:
-            # Something else reaped it (e.g. SIGCHLD is ignored), taking its exit status and usage. Popen
-            # treats this as success too.
-            self._p.returncode = 0
-            return
-        self._p.returncode = os.waitstatus_to_exitcode(status)
-        if self._cpu_usage is not None:
-            self._cpu_usage.user_cpu_s = usage.ru_utime
-            self._cpu_usage.system_cpu_s = usage.ru_stime
-
-
 def run_cmd(
     cmd: str,
     ignore_errors: bool = False,
     grep_strs: list[str] | None = None,
     timeout: float | None = None,
-    *,
-    cpu_usage: CmdCpuUsage | None = None,
 ) -> str:
     """Run a system command and return the output, or throw an exception on bad return code.
 
@@ -310,10 +202,6 @@ def run_cmd(
             killed (so shell-spawned children such as rpicam-vid are terminated, not orphaned) and the
             command is treated as a failure: return "" if ignore_errors, otherwise raise CommandTimeoutError,
             whose message ends with the last lines the command wrote to stderr.
-        cpu_usage: CmdCpuUsage | None
-            If given, run_cmd sets its fields to the CPU time the command used, on every outcome: success,
-            failure or timeout. It sets them to None first, so a reused CmdCpuUsage never keeps an earlier
-            command's times. See CmdCpuUsage for what is counted and when the times stay None.
 
     Returns:
         str
@@ -325,10 +213,6 @@ def run_cmd(
             If the command fails and ignore_errors is False, raise an exception with the error message.
 
     """
-    if cpu_usage is not None:
-        cpu_usage.user_cpu_s = None
-        cpu_usage.system_cpu_s = None
-
     # In test mode, we stub out commands so that we can run more realistic test scenarios.
     if root_cfg.ST_MODE == root_cfg.SOFTWARE_TEST_MODE.TESTING:
         from expidite_rpi.utils.rpi_emulator import RpiEmulator
@@ -349,11 +233,8 @@ def run_cmd(
             shell=True,
             start_new_session=not root_cfg.running_on_windows,
         )
-        # Off Windows, read the output and reap the process ourselves, with os.wait4, to learn its CPU usage.
-        reaper = None if root_cfg.running_on_windows else _CommandReaper(p, cpu_usage)
-        communicate = p.communicate if reaper is None else reaper.communicate
         try:
-            out, err = communicate(timeout=timeout)
+            out, err = p.communicate(timeout=timeout)
         except subprocess.TimeoutExpired as timed_out:
             _kill_process_group(p)
             # communicate() again to reap the killed process and drain its pipes. SIGKILL closes the
@@ -366,11 +247,9 @@ def run_cmd(
             # timeout's stderr is the fallback.
             err = timed_out.stderr or b""
             try:
-                _, err = communicate(timeout=10)
+                _, err = p.communicate(timeout=10)
             except subprocess.TimeoutExpired as reap_timed_out:
                 err = max(err, reap_timed_out.stderr or b"", key=len)
-                if reaper is not None:
-                    reaper.close()
             msg = (
                 f"{root_cfg.RAISE_WARN()}Command timed out after {timeout}s and was killed: {cmd}"
                 f"{_stderr_tail(err)}"
@@ -436,8 +315,6 @@ def run_video_cmd(
     grep_strs: list[str] | None = None,
     default_duration_s: float = VIDEO_CMD_DEFAULT_DURATION_S,
     margin_s: float = VIDEO_CMD_TIMEOUT_MARGIN_S,
-    *,
-    cpu_usage: CmdCpuUsage | None = None,
 ) -> str:
     """Run an rpicam-style camera command with a timeout derived from its own "-t" duration.
 
@@ -448,18 +325,11 @@ def run_video_cmd(
     permanently stuck.
 
     Returns the command's stdout (e.g. rpicam-still "--metadata -" JSON), not a return code: a non-zero exit
-    raises unless ignore_errors is set. Pass cpu_usage to learn the CPU time the command used, which for
-    rpicam-vid on a Pi 5 includes its software H.264 encoding: see run_cmd.
+    raises unless ignore_errors is set.
     """
     match = re.search(r"\s-t\s+(\d+)", cmd)
     duration_s = int(match.group(1)) / 1000 if match else default_duration_s
-    return run_cmd(
-        cmd,
-        ignore_errors=ignore_errors,
-        grep_strs=grep_strs,
-        timeout=duration_s + margin_s,
-        cpu_usage=cpu_usage,
-    )
+    return run_cmd(cmd, ignore_errors=ignore_errors, grep_strs=grep_strs, timeout=duration_s + margin_s)
 
 
 ##############################################################################################################
