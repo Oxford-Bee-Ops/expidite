@@ -255,3 +255,48 @@ class Test_check_fan:
 
         health.log_health()
         assert len(warnings) == 1
+
+
+# Abridged `vcgencmd pmic_read_adc` output from a Pi 5.
+_PMIC_OUTPUT = """\
+ 3V7_WL_SW_A current(0)=0.10000000A
+   3V3_SYS_A current(1)=0.20000000A
+  VDD_CORE_A current(7)=2.00000000A
+ 3V7_WL_SW_V volt(8)=3.70000000V
+   3V3_SYS_V volt(9)=3.30000000V
+  VDD_CORE_V volt(15)=0.80000000V
+     EXT5V_V volt(24)=5.12416000V
+"""
+
+
+class Test_parse_pmic_read_adc:
+    @pytest.mark.unittest
+    def test_sums_current_times_voltage_and_reads_input_voltage(self) -> None:
+        # 0.1 * 3.7 + 0.2 * 3.3 + 2.0 * 0.8 = 0.37 + 0.66 + 1.6 = 2.63 W
+        assert device_health.parse_pmic_read_adc(_PMIC_OUTPUT) == ("2.63", "5.124")
+
+    @pytest.mark.unittest
+    def test_rail_without_a_voltage_is_left_out(self) -> None:
+        output = "  VDD_CORE_A current(7)=2.00000000A\n  DDR_VDD2_A current(3)=1.00000000A\n"
+        output += "  VDD_CORE_V volt(15)=0.80000000V\n"
+        assert device_health.parse_pmic_read_adc(output) == ("1.60", "")
+
+    @pytest.mark.unittest
+    @pytest.mark.parametrize("output", ["", 'error=1 error_msg="Command not registered"', "garbage\n"])
+    def test_unreadable_output_gives_blanks(self, output: str) -> None:
+        assert device_health.parse_pmic_read_adc(output) == ("", "")
+
+
+class Test_pmic_heart_fields:
+    @pytest.mark.unittest
+    def test_pmic_fields_follow_power_status(self) -> None:
+        fields = device_health.HEART_FIELDS
+        assert fields.index("pmic_power_w") == fields.index("power_status") + 1
+        assert fields.index("input_voltage") == fields.index("power_status") + 2
+
+    @pytest.mark.unittest
+    def test_pmic_fields_are_blank_off_rpi(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(root_cfg, "running_on_rpi", False)
+        health = DeviceHealth().get_health()
+        assert health["pmic_power_w"] == ""
+        assert health["input_voltage"] == ""
