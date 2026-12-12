@@ -1,4 +1,5 @@
 import os
+import re
 import socket
 import subprocess
 from datetime import UTC, date, datetime, time, timedelta
@@ -106,6 +107,8 @@ HEART_FIELDS = [
     "current_ping_fail_run",
     "ip_address",
     "power_status",
+    "pmic_power_w",
+    "input_voltage",
     "process_list",
     "expidite_version",
     "user_code_version",
@@ -172,6 +175,47 @@ def read_fan_rpm(cooling_fan_dir: Path, recheck_seconds: float) -> str:
     if pwm == 0:
         return FAN_OFF
     return str(rpm)
+
+
+# Pi 5 PMIC telemetry: `vcgencmd pmic_read_adc` prints a current (<rail>_A) and a voltage (<rail>_V) line
+# for each power rail, e.g. "VDD_CORE_A current(7)=2.66340000A" and "VDD_CORE_V volt(15)=0.82000000V", plus
+# the USB-C input voltage as "EXT5V_V volt(24)=5.12416000V" (which has no matching current).
+PMIC_ADC_LINE = re.compile(r"^\s*(?P<rail>\S+)_(?P<kind>[AV])\s+\w+\(\d+\)=(?P<value>[-+\d.eE]+)[AV]\s*$")
+PMIC_INPUT_RAIL = "EXT5V"
+
+
+def parse_pmic_read_adc(output: str) -> tuple[str, str]:
+    """Parse `vcgencmd pmic_read_adc` output into (pmic_power_w, input_voltage) HEART values.
+
+    pmic_power_w is the sum of current x voltage over every rail that reports both, in watts to 2 dp. It
+    reads lower than the board's true input power, because it leaves out conversion losses and some USB and
+    peripheral draw, so treat it as a trend and calibrate it against a USB-C power meter before using it as an
+    absolute figure. input_voltage is the USB-C input voltage (EXT5V_V) in volts to 3 dp. Either is "" if the
+    output does not include it.
+    """
+    amps: dict[str, float] = {}
+    volts: dict[str, float] = {}
+    for line in output.splitlines():
+        match = PMIC_ADC_LINE.match(line)
+        if match is None:
+            continue
+        try:
+            value = float(match["value"])
+        except ValueError:
+            continue
+        (amps if match["kind"] == "A" else volts)[match["rail"]] = value
+
+    rails = [rail for rail in amps if rail in volts]
+    pmic_power_w = f"{sum(amps[rail] * volts[rail] for rail in rails):.2f}" if rails else ""
+    input_v = volts.get(PMIC_INPUT_RAIL)
+    input_voltage = f"{input_v:.3f}" if input_v is not None else ""
+    return pmic_power_w, input_voltage
+
+
+def read_pmic_power() -> tuple[str, str]:
+    """Read (pmic_power_w, input_voltage) from the Pi 5 PMIC; ("", "") if unreadable (e.g. on a Pi 4)."""
+    output = utils.run_cmd("sudo vcgencmd pmic_read_adc", ignore_errors=True, timeout=10)
+    return parse_pmic_read_adc(output)
 
 
 # How stale the latest HEART file on Azure must be before check_azure_connection() treats it as a local fault
@@ -380,6 +424,8 @@ class DeviceHealth(Sensor):
             latest_bytes_sent = 0
             sc_mount_size = ""
             get_throttled_output = ""
+            pmic_power_w = ""
+            input_voltage = ""
             process_list_str = ""
             ssid = ""
             signal_strength = ""
@@ -396,6 +442,9 @@ class DeviceHealth(Sensor):
                     "sudo vcgencmd get_throttled", ignore_errors=True, grep_strs=["throttled"]
                 )
                 get_throttled_output = get_throttled_output.replace("throttled=", "")
+
+                # Estimated board power and USB-C input voltage from the Pi 5 PMIC
+                pmic_power_w, input_voltage = read_pmic_power()
 
                 # Get the number of disk writes
                 sdiskio = psutil.disk_io_counters()
@@ -510,6 +559,8 @@ class DeviceHealth(Sensor):
                 "signal_strength": signal_strength,
                 "ip_address": str(ip_address),
                 "power_status": str(get_throttled_output),
+                "pmic_power_w": pmic_power_w,
+                "input_voltage": input_voltage,
                 "process_list": process_list_str,
                 "expidite_version": expidite_version,
                 "user_code_version": user_code_version,
