@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "expidite"
-version = "0.1.352"
+version = "0.1.353"
 description = "Python module to support using Raspberry Pi for scientific data collection"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -178,7 +178,7 @@ convention = "google"
 ##############################################################################################################
 [tool.mypy]
 python_version = "3.13"
-platform = "linux" # As on the Pis, so Windows and the Linux CI agree. Also set for pyright and ty.
+platform = "linux" # So Windows and Linux machines give the same results.
 files = ["src", "test"]
 exclude = [
     "build",
@@ -191,6 +191,8 @@ pretty = true
 # Override defaults to be more strict.
 check_untyped_defs = true # Type-check the interior of functions without type annotations.
 disallow_any_generics = true # Prevent use of generic types that do not specify explicit type parameters.
+disallow_subclassing_any = true # Prevent subclassing a value of type Any, such as an unresolved import.
+disallow_untyped_decorators = true # Prevent decorators without type annotations on typed functions.
 disallow_untyped_defs = true # Prevent functions with missing or incomplete type annotations.
 disallow_untyped_calls = true # Prevent calls to functions without type annotations from functions with them.
 ignore_missing_imports = true # Suppress error messages about imports that cannot be resolved.
@@ -262,7 +264,7 @@ reportUnnecessaryIsInstance = "none"
 include = ["src", "test"]
 [tool.ty.environment]
 python-version = "3.13"
-python-platform = "linux" # As on the Pis, so Windows and the Linux CI agree.
+python-platform = "linux" # So Windows and Linux machines give the same results.
 [tool.ty.rules]
 # Turn on every rule, including those off by default, and make warnings errors. Rules a ty upgrade adds are on
 # straight away, so an upgrade may need fixes or a new "ignore" line here.
@@ -273,22 +275,6 @@ redundant-condition-strict = "ignore"     # fixes delete None checks that guard 
 truthiness-test-of-none-union = "ignore"  # treating None and empty alike is deliberate in this codebase
 unsound-assignment = "ignore"
 unsound-return = "ignore"
-# These files/modules had exceptions prior to rules being enforced. Ignore temporarily until we can fix them.
-[[tool.ty.overrides]]
-include = ["src/expidite_rpi/sensors/drivers"]
-[tool.ty.overrides.rules]
-invalid-assignment = "ignore"
-incompatible-method-override = "ignore"
-invalid-explicit-return = "ignore"
-possibly-missing-attribute = "ignore"
-[[tool.ty.overrides]]
-include = [
-    "src/expidite_rpi/sensors/sensor_bmp280.py",
-    "src/expidite_rpi/sensors/sensor_ltr390.py"
-]
-[tool.ty.overrides.rules]
-invalid-assignment = "ignore"
-possibly-missing-attribute = "ignore"
 
 ##############################################################################################################
 # deadcode: unused code detection.

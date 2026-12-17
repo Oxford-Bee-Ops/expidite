@@ -197,7 +197,7 @@ class ADXL345:
         self._event_status: dict[str, bool] = {}
 
     @property
-    def acceleration(self) -> tuple[int, int, int]:
+    def acceleration(self) -> tuple[float, float, float]:
         """The x, y, z acceleration values returned in a 3-tuple in :math:`m / s ^ 2`."""
         x, y, z = unpack("<hhh", self._read_register(_REG_DATAX0, 6))
         x = x * _ADXL345_MG2G_MULTIPLIER * _STANDARD_GRAVITY
