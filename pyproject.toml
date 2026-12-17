@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "expidite"
-version = "0.1.351"
+version = "0.1.352"
 description = "Python module to support using Raspberry Pi for scientific data collection"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -55,15 +55,15 @@ Issues = "https://github.com/Oxford-Bee-Ops/expidite/issues"
 dev = [
     "codespell==2.4.3",
     "deadcode==2.7.0",
-    "mypy==2.4.1",
+    "mypy==2.5.0",
     "pandas-stubs==3.1.2.261202",
     "pyright==1.1.414",
     "pytest==9.2.0",
     "pytest-socket==0.8.1",
     "ruff==0.17.7",
     "ty==1.4.0",
-    "types-psutil==7.2.2.20261216",
-    "types-PyYAML==6.0.12.20261216",
+    "types-psutil==7.2.2.20261217",
+    "types-PyYAML==6.0.12.20261217",
 ]
 
 [project.scripts]
