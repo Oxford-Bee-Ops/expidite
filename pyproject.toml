@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "expidite"
-version = "0.1.353"
+version = "0.1.354"
 description = "Python module to support using Raspberry Pi for scientific data collection"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -57,7 +57,6 @@ dev = [
     "deadcode==2.7.0",
     "mypy==2.5.0",
     "pandas-stubs==3.1.2.261202",
-    "pyright==1.1.414",
     "pytest==9.2.0",
     "pytest-socket==0.8.1",
     "ruff==0.17.7",
@@ -226,36 +225,6 @@ module = [
     "expidite_rpi.sensors.sensor_bmp280",
 ]
 warn_unused_ignores = false
-
-##############################################################################################################
-# pyright: static type checker and bug detection.
-##############################################################################################################
-[tool.pyright]
-include = ["src", "test"]
-exclude = ["**/__pycache__"]
-pythonVersion = "3.13"
-pythonPlatform = "Linux" # As on the Pis, so Windows and the Linux CI agree.
-typeCheckingMode = "strict"
-# Tests and test tooling may use private members.
-executionEnvironments = [
-    { root = "test", extraPaths = ["src"], reportPrivateUsage = "none" },
-]
-# TODO existing code fails all of these. We should either enable them and fix the errors, or comment them as
-# why we don't want them.
-reportUnnecessaryComparison = "none" # Definitely want this.
-reportAttributeAccessIssue = "none"
-reportConstantRedefinition = "none"
-reportIncompatibleMethodOverride = "none"
-reportMissingParameterType = "none"
-reportMissingTypeStubs = "none"
-reportOptionalMemberAccess = "none"
-reportReturnType = "none"
-reportUnknownArgumentType = "none"
-reportUnknownLambdaType = "none"
-reportUnknownMemberType = "none"
-reportUnknownParameterType = "none"
-reportUnknownVariableType = "none"
-reportUnnecessaryIsInstance = "none"
 
 ##############################################################################################################
 # ty: static type checker.

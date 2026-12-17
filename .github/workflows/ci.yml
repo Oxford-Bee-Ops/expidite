@@ -60,10 +60,6 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: uv run --no-sync ty check
 
-      - name: pyright
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run --no-sync pyright
-
       - name: mypy
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: uv run --no-sync mypy

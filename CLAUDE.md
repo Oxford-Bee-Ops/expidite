@@ -16,7 +16,6 @@ Repository: https://github.com/Oxford-Bee-Ops/expidite
 ruff format               # Code formatting
 ruff check --fix          # Linting
 ty check                  # Fast type checking
-pyright                   # Advanced type checking
 mypy                      # Comprehensive type checking
 pytest                    # Run unit tests
 ```
@@ -107,5 +106,5 @@ Configuration flows: YAML/env files → `configuration.py` → `device_config_ob
 ## Python Requirements
 
 - Python 3.13+ required
-- Strict typing is enforced via mypy + pyright + ty — all code must pass all three type checkers
+- Strict typing is enforced via mypy + ty — all code must pass both type checkers
 - `ruff` is both the formatter and linter (replaces black + flake8)

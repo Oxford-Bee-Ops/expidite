@@ -10,13 +10,10 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from azure.iot.device import (
-    IoTHubDeviceClient,  # pyright: ignore[reportPrivateImportUsage]
-    ProvisioningDeviceClient,  # pyright: ignore[reportPrivateImportUsage]
-)
+from azure.iot.device import IoTHubDeviceClient, ProvisioningDeviceClient
 
 if TYPE_CHECKING:
-    from azure.iot.device import MethodRequest  # pyright: ignore[reportPrivateImportUsage]
+    from azure.iot.device import MethodRequest
 from expidite_rpi.core import configuration as root_cfg
 from expidite_rpi.core import reboot
 from expidite_rpi.core.device_config_objects import FAILED_TO_LOAD
@@ -187,7 +184,7 @@ class IoTHubClient:
 
     def _on_method_request(self, method_request: MethodRequest) -> None:
         """Dispatch incoming direct method requests to the appropriate handler."""
-        from azure.iot.device import MethodResponse  # pyright: ignore[reportPrivateImportUsage]
+        from azure.iot.device import MethodResponse
 
         method_name = method_request.name
         raw_payload = method_request.payload
