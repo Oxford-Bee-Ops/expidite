@@ -544,6 +544,12 @@ create_and_activate_venv() {
         exit 1
     fi
 
+    # pip never prunes ~/.cache/pip. Installs here pass --no-cache-dir, but the pip that installs build tools
+    # such as setuptools when a package is built from source doesn't inherit it, and pip run by hand uses the
+    # cache too. Keep the cache for those build tools, which rarely change, but delete every file in it more
+    # than 30 days old. This leaves empty folders behind, which take up negligible space.
+    find "$HOME/.cache/pip" -type f -mtime +30 -delete 2>/dev/null
+
     echo "Activating virtual environment..."
     source "$HOME/$venv_dir/bin/activate" || { echo "Failed to activate virtual environment"; exit 1; }
 }
