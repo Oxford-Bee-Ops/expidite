@@ -39,16 +39,20 @@ def _loaded(cfg_file: Path) -> SystemCfg:
 
 class TestTheFieldsOnOffer:
     def test_the_exact_lists(self) -> None:
-        # The portal keeps a copy (SYSTEM_CFG_WRITABLE_FIELDS and SYSTEM_CFG_READ_ONLY_FIELDS in
-        # expidite-portal's iot_hub_client.py). A change here must be made there too.
-        assert system_cfg_editor.WRITABLE_FIELDS == {
-            "enable_volatile_logs": ("Yes", "No"),
-            "auto_start": ("Yes", "No"),
-            "enable_firewall": ("Yes", "No"),
-            "enable_i2c": ("Yes", "No"),
-            "enable_bluetooth": ("Yes", "No"),
-            "manage_leds": ("Yes", "No"),
-        }
+        # The portal keeps a copy (SYSTEM_CFG_YES_NO_FIELDS, SYSTEM_CFG_BRANCH_FIELDS,
+        # SYSTEM_CFG_BRANCH_PATTERN and SYSTEM_CFG_READ_ONLY_FIELDS in expidite-portal's iot_hub_client.py). A
+        # change here must be made there too.
+        assert {
+            "enable_volatile_logs",
+            "auto_start",
+            "enable_firewall",
+            "enable_i2c",
+            "enable_bluetooth",
+            "manage_leds",
+        } == system_cfg_editor.YES_NO_FIELDS
+        assert {"expidite_git_branch", "my_git_branch"} == system_cfg_editor.BRANCH_FIELDS
+        part = r"[A-Za-z0-9_][A-Za-z0-9_\-]*(?:\.[A-Za-z0-9_\-]+)*(?<!\.lock)"
+        assert rf"{part}(?:\/{part})*" == system_cfg_editor.BRANCH_PATTERN
         assert {"auto_start_management_service"} == system_cfg_editor.READ_ONLY_FIELDS
 
     def test_every_field_is_a_system_cfg_setting(self) -> None:
@@ -82,9 +86,62 @@ class TestTheFieldsOnOffer:
         assert "error" in _ask(cfg_file, action="write", field=field, value="No")
         assert cfg_file.read_text(encoding="utf-8") == _CFG
 
-    @pytest.mark.parametrize("value", ["yes", "Maybe", 'Yes"\nmy_git_repo_url="evil', "", 7, None])
+    @pytest.mark.parametrize("value", ["yes", "Maybe", "main", 'Yes"\nmy_git_repo_url="evil', "", 7, None])
     def test_only_yes_or_no_can_be_written(self, cfg_file: Path, value: object) -> None:
         assert "error" in _ask(cfg_file, action="write", field="enable_i2c", value=value)
+        assert cfg_file.read_text(encoding="utf-8") == _CFG
+
+    @pytest.mark.parametrize("field", ["expidite_git_branch", "my_git_branch"])
+    @pytest.mark.parametrize("value", ["main", "feature/new-sensor_2", "release-1.2.3", "Yes", "a.locked"])
+    def test_a_branch_name_can_be_written(self, cfg_file: Path, field: str, value: str) -> None:
+        assert _write(cfg_file, field, value) == {"status": "written"}
+        assert cfg_file.read_text(encoding="utf-8") == f'{_CFG}{field}="{value}"\n'
+        assert getattr(_loaded(cfg_file), field) == value
+        assert _ask(cfg_file, action="read", field=field) == {"present": True, "value": value}
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            # Not valid in git.
+            "",
+            "two words",
+            "-delete",
+            ".hidden",
+            "a/.hidden",
+            "a..b",
+            "a//b",
+            "/a",
+            "a/",
+            "a.",
+            "a.lock",
+            "a.lock/b",
+            "a~1",
+            "a^",
+            "a:b",
+            "a?",
+            "a*",
+            "a[b",
+            "a\\b",
+            "main\n",
+            'main"\nmy_git_repo_url="evil',
+            # Valid in git, but not safe in system.cfg, the installers or pip's URL.
+            'a"b',
+            "a'b",
+            "$HOME",
+            "${HOME}",
+            "`id`",
+            "a;b",
+            "a@b",
+            "a#1",
+            "a%20b",
+            "caf\u00e9",
+            7,
+            None,
+            ["main"],
+        ],
+    )
+    def test_nothing_else_can_be_written_as_a_branch(self, cfg_file: Path, value: object) -> None:
+        assert "error" in _ask(cfg_file, action="write", field="my_git_branch", value=value)
         assert cfg_file.read_text(encoding="utf-8") == _CFG
 
     @pytest.mark.parametrize("action", ["remove", "delete", None])

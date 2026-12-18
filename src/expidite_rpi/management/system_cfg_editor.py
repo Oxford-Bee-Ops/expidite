@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import tempfile
 import threading
 from pathlib import Path
@@ -34,21 +35,26 @@ from expidite_rpi.core import configuration as root_cfg
 
 logger = root_cfg.setup_logger("expidite")
 
-# The fields the portal may write, and the values each may be given. The portal keeps its own copy of this
-# list (SYSTEM_CFG_WRITABLE_FIELDS in expidite-portal's iot_hub_client.py): change both together.
-WRITABLE_FIELDS: dict[str, tuple[str, ...]] = {
-    "enable_volatile_logs": ("Yes", "No"),
-    "auto_start": ("Yes", "No"),
-    "enable_firewall": ("Yes", "No"),
-    "enable_i2c": ("Yes", "No"),
-    "enable_bluetooth": ("Yes", "No"),
-    "manage_leds": ("Yes", "No"),
-}
+# The fields the portal may set to "Yes" or "No", and those it may set to the name of a git branch. The portal
+# keeps its own copy of these lists and of the pattern below (SYSTEM_CFG_YES_NO_FIELDS,
+# SYSTEM_CFG_BRANCH_FIELDS and SYSTEM_CFG_BRANCH_PATTERN in expidite-portal's iot_hub_client.py): change both
+# together.
+YES_NO_FIELDS = frozenset(
+    {"enable_volatile_logs", "auto_start", "enable_firewall", "enable_i2c", "enable_bluetooth", "manage_leds"}
+)
+BRANCH_FIELDS = frozenset({"expidite_git_branch", "my_git_branch"})
+WRITABLE_FIELDS = YES_NO_FIELDS | BRANCH_FIELDS
+# A branch name: parts separated by "/", each of letters, digits, "_", "-" and single dots, not starting with
+# "-" or a dot, nor ending with a dot or ".lock". Git allows more, but not everything that reads the name
+# does: quotes and "$" mean something in system.cfg and to the installers, and "@", "#" and "%" in the URL the
+# installers give pip.
+_BRANCH_PART = r"[A-Za-z0-9_][A-Za-z0-9_\-]*(?:\.[A-Za-z0-9_\-]+)*(?<!\.lock)"
+BRANCH_PATTERN = rf"{_BRANCH_PART}(?:\/{_BRANCH_PART})*"
 # Fields the portal may read but never write. Anything but "Yes" in auto_start_management_service has the next
 # install remove the management service, and with it IoT Hub, so that only someone with the device in hand
 # could put it back. It must never be writable from here, whatever the portal sends.
 READ_ONLY_FIELDS = frozenset({"auto_start_management_service"})
-READABLE_FIELDS = frozenset(WRITABLE_FIELDS) | READ_ONLY_FIELDS
+READABLE_FIELDS = WRITABLE_FIELDS | READ_ONLY_FIELDS
 # One read-modify-write at a time, so two requests cannot each write back a file without the other's change.
 _EDIT_LOCK = threading.Lock()
 
@@ -96,9 +102,11 @@ def _refusal(action: object, field: object, value: object) -> str | None:
     if action == "write":
         if not isinstance(field, str) or field not in WRITABLE_FIELDS:
             return f"{field!r} cannot be written from here"
-        if value not in WRITABLE_FIELDS[field]:
-            return f"{value!r} is not a value {field} may be given from here"
-        return None
+        if field in BRANCH_FIELDS:
+            allowed = isinstance(value, str) and re.fullmatch(BRANCH_PATTERN, value) is not None
+        else:
+            allowed = value in ("Yes", "No")
+        return None if allowed else f"{value!r} is not a value {field} may be given from here"
     return f"Unknown action {action!r}"
 
 

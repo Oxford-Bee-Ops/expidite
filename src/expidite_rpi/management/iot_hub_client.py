@@ -224,7 +224,7 @@ class IoTHubClient:
         return system_logs.request_system_logs(payload.get("uploadUrl"), payload.get("uploadToken"))
 
     def _handle_system_cfg(self, payload: dict[str, Any]) -> dict[str, object]:
-        """Read, write or remove one field of system.cfg (see system_cfg_editor)."""
+        """Read or write one field of system.cfg (see system_cfg_editor)."""
         logger.info(f"IoT Hub: system_cfg {payload.get('action')} of {payload.get('field')} requested")
         return system_cfg_editor.handle_request(payload)
 
