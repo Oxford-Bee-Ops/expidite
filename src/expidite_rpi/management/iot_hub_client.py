@@ -47,7 +47,7 @@ class IoTHubClient:
     def __init__(self) -> None:
         self._hub_client: IoTHubDeviceClient | None = None
         # Use the BCLI object for some commands. Ideally these would be extracted into a separate module.
-        self.im = InteractiveMenu()
+        self.im = InteractiveMenu(load_fleet_config=False)
         self.ssh_tunnel_manager = SshTunnelManager()
         self._stop_event = threading.Event()
         self._connect_thread: threading.Thread | None = None
