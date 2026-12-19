@@ -1,6 +1,9 @@
 """Implementation of the bcli command."""
 
+from __future__ import annotations
+
 import ast
+import importlib.util
 import json
 import os
 import queue
@@ -10,21 +13,23 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import timedelta
-from functools import partial, wraps
+from functools import cached_property, partial, wraps
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import click
 from crontab import CronTab
 
-from expidite_rpi.core import api, device_health, reboot
+# device_health, CloudConnector, EdgeOrchestrator and RpiCore are imported where they are used: each loads
+# pandas and the rest of the data stack (about 65 MB), and the management service imports this module.
+from expidite_rpi.core import api, reboot
 from expidite_rpi.core import configuration as root_cfg
-from expidite_rpi.core.cloud_connector import CloudConnector
-from expidite_rpi.core.edge_orchestrator import EdgeOrchestrator
 from expidite_rpi.management.common import DASH_LINE, check_if_setup_required, check_keys_env
-from expidite_rpi.rpi_core import RpiCore
 from expidite_rpi.utils import utils
 from expidite_rpi.utils.utils_clean import disable_console_logging
+
+if TYPE_CHECKING:
+    from expidite_rpi.rpi_core import RpiCore
 
 logger = root_cfg.setup_logger("expidite")
 
@@ -179,17 +184,29 @@ def parse_i2cdetect(output: str) -> set[int]:
 class InteractiveMenu:
     """Interactive menu for navigating commands."""
 
-    def __init__(self) -> None:
-        self.sc = RpiCore()
+    def __init__(self, load_fleet_config: bool = True) -> None:
+        # The IoT Hub client passes False: it uses only the review-mode commands, which don't need RpiCore,
+        # and loading the fleet config would keep RpiCore and pandas in memory in the long-running management
+        # service. Otherwise set up RpiCore now: the menu header shows the device name from the fleet config.
+        if load_fleet_config:
+            _ = self.sc
+
+    @cached_property
+    def sc(self) -> RpiCore:
+        """RpiCore configured from the fleet config, created on first use."""
+        from expidite_rpi.rpi_core import RpiCore
+
+        sc = RpiCore()
         inventory = root_cfg.load_configuration()
         logger.debug(f"Inventory: {inventory}")
         if inventory:
             # Don't propagate config errors: this class also backs the IoT Hub client, which must stay up so a
             # misconfigured device can still be reached and recovered remotely.
             try:
-                self.sc.configure(inventory)
+                sc.configure(inventory)
             except Exception:
                 logger.exception(f"{root_cfg.RAISE_WARN()}Failed to configure RpiCore from fleet config")
+        return sc
 
     ##########################################################################################################
     # Main menu functions
@@ -206,6 +223,8 @@ class InteractiveMenu:
 
     def view_rpi_core_config(self) -> None:
         """View the rpi core configuration."""
+        from expidite_rpi.core.edge_orchestrator import EdgeOrchestrator
+
         # Check we have blob storage access
         if not check_keys_env():
             return
@@ -319,6 +338,8 @@ class InteractiveMenu:
     @_requires(_non_windows_requirement)
     def display_errors(self) -> None:
         """Display error logs."""
+        from expidite_rpi.core import device_health
+
         click.echo("\n")
         click.echo(f"{dash_line}")
         click.echo("# ERROR LOGS")
@@ -342,6 +363,8 @@ class InteractiveMenu:
     @_requires(_non_windows_requirement)
     def display_rpi_core_logs(self) -> None:
         """Display regular rpi_core logs."""
+        from expidite_rpi.core import device_health
+
         click.echo(f"{dash_line}")
         click.echo("# Expidite logs")
         click.echo("# Displaying expidite logs for the last 15 minutes")
@@ -352,6 +375,8 @@ class InteractiveMenu:
 
     @_requires(_non_windows_requirement)
     def display_sensor_logs(self) -> None:
+        from expidite_rpi.core import device_health
+
         click.echo(f"{dash_line}")
         click.echo("# Sensor logs")
         click.echo("# Displaying sensor output logs (last 30 minutes)")
@@ -390,6 +415,8 @@ class InteractiveMenu:
     @_requires(_non_windows_requirement)
     def display_score_logs(self) -> None:
         """View the SCORE logs."""
+        from expidite_rpi.core import device_health
+
         click.echo(f"\n{dash_line}")
         click.echo("# Expidite SCORE logs of sensor output (last 15 minutes)")
         click.echo(f"{dash_line}")
@@ -489,41 +516,40 @@ class InteractiveMenu:
             self.sc.start()
         else:
             my_start_script = root_cfg.system_cfg.my_start_script
+            # Check the module can be found without importing it: importing it would load RpiCore and pandas
+            # into this process, where they would stay for good in the long-running management service. Only
+            # its parent packages are imported. A missing main() is reported when the script is run.
             try:
-                # Try creating an instance and calling main()
-                # This will raise an ImportError if the module is not found or if the main() function is not
-                # defined in the module
-                module = __import__(my_start_script, fromlist=["main"])
-                main_func = getattr(module, "main", None)
-                if main_func is None:
-                    click.echo(f"main() function not found in {my_start_script}")
-                    click.echo("Exiting...")
-                    return
-            except ImportError as e:
+                spec = importlib.util.find_spec(my_start_script)
+            except (ImportError, ValueError) as e:
                 logger.exception(f"{root_cfg.RAISE_WARN()}Module {my_start_script} not resolvable")
                 click.echo(f"Module {my_start_script} not resolvable ({e})")
                 click.echo("Exiting...")
                 return
+            if spec is None:
+                logger.error(f"{root_cfg.RAISE_WARN()}Module {my_start_script} not resolvable")
+                click.echo(f"Module {my_start_script} not resolvable")
+                click.echo("Exiting...")
+                return
+            click.echo(f"Starting RpiCore ({my_start_script})...")
+            if error := _non_windows_requirement():
+                click.echo(error)
+                return
+
+            # Check whether the script is already running
+            if utils.is_already_running(my_start_script):
+                click.echo(f"{my_start_script} is already running.")
+                return
+
+            if root_cfg.running_on_rpi and root_cfg.system_cfg.auto_start == "Yes":
+                run_cmd_live_echo("sudo systemctl start expidite.service")
             else:
-                click.echo(f"Starting RpiCore ({my_start_script})...")
-                if error := _non_windows_requirement():
-                    click.echo(error)
-                    return
-
-                # Check whether the script is already running
-                if utils.is_already_running(my_start_script):
-                    click.echo(f"{my_start_script} is already running.")
-                    return
-
-                if root_cfg.running_on_rpi and root_cfg.system_cfg.auto_start == "Yes":
-                    run_cmd_live_echo("sudo systemctl start expidite.service")
-                else:
-                    cmd = (
-                        f"bash -c 'source {root_cfg.HOME_DIR}/{root_cfg.system_cfg.venv_dir}/bin/activate && "
-                        f"nohup python -m {my_start_script} 2>&1 | /usr/bin/logger -t EXPIDITE &'"
-                    )
-                    click.echo(f"Running command: {cmd}")
-                    run_cmd_live_echo(cmd)
+                cmd = (
+                    f"bash -c 'source {root_cfg.HOME_DIR}/{root_cfg.system_cfg.venv_dir}/bin/activate && "
+                    f"nohup python -m {my_start_script} 2>&1 | /usr/bin/logger -t EXPIDITE &'"
+                )
+                click.echo(f"Running command: {cmd}")
+                run_cmd_live_echo(cmd)
 
         click.echo("RpiCore started.")
 
@@ -680,6 +706,8 @@ class InteractiveMenu:
 
     def update_storage_key(self) -> None:
         """Update the storage key in ~/.expidite/keys.env."""
+        from expidite_rpi.core.cloud_connector import CloudConnector
+
         # Ask the user for the new storage key
         click.echo(
             "This option enables you to update the SAS key "
@@ -764,6 +792,9 @@ class InteractiveMenu:
     ##########################################################################################################
     def validate_device(self) -> None:
         """Validate the device by running a series of tests."""
+        from expidite_rpi.core import device_health
+        from expidite_rpi.core.edge_orchestrator import EdgeOrchestrator
+
         click.echo(f"{dash_line}")
         click.echo("# VALIDATE DEVICE")
         click.echo(f"{dash_line}")
@@ -995,6 +1026,8 @@ def main() -> None:
             logger.exception("Error in CLI")
             click.echo(f"Error in CLI: {e}")
         finally:
+            from expidite_rpi.core.cloud_connector import CloudConnector
+
             CloudConnector.shutdown_instance()
             click.echo("Done")
 

@@ -1,12 +1,16 @@
 import shlex
+import sys
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from unittest.mock import Mock, call
 
 import click
 import pytest
 
 from expidite_rpi.core import configuration as root_cfg
+from expidite_rpi.core import device_health
 from expidite_rpi.core.device_config_objects import SystemCfg
+from expidite_rpi.core.edge_orchestrator import EdgeOrchestrator
 from expidite_rpi.management import bcli
 
 pytestmark = pytest.mark.unittest
@@ -174,7 +178,7 @@ def test_log_commands_remain_available_on_macos(
     monkeypatch.setattr(root_cfg, "running_on_windows", False)
     monkeypatch.setattr(root_cfg, "running_on_macos", True)
     logs = Mock(return_value=[])
-    monkeypatch.setattr(bcli.device_health, "get_logs", logs)
+    monkeypatch.setattr(device_health, "get_logs", logs)
     monkeypatch.setattr(bcli.utils, "run_cmd", Mock(return_value=""))
 
     getattr(menu, command)()
@@ -266,6 +270,47 @@ def test_default_startup_remains_available_without_config(
     core.start.assert_called_once_with()
 
 
+@pytest.mark.parametrize("my_start_script", ["no_such_module", "no_such_package.start"])
+def test_start_reports_unresolvable_start_script(
+    menu: bcli.InteractiveMenu,
+    my_start_script: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(root_cfg, "system_cfg", SystemCfg(is_valid=True, my_start_script=my_start_script))
+    monkeypatch.setattr(root_cfg, "running_on_rpi", False)
+    live_echo = Mock()
+    monkeypatch.setattr(bcli, "run_cmd_live_echo", live_echo)
+
+    menu.start_rpi_core()
+
+    assert f"Module {my_start_script} not resolvable" in capsys.readouterr().out
+    live_echo.assert_not_called()
+
+
+def test_start_does_not_import_start_script(
+    menu: bcli.InteractiveMenu,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Importing the start script would load RpiCore into the long-running management service.
+    (tmp_path / "start_script_pkg").mkdir()
+    (tmp_path / "start_script_pkg" / "__init__.py").write_text("")
+    (tmp_path / "start_script_pkg" / "start.py").write_text("raise AssertionError('start script imported')\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(
+        root_cfg, "system_cfg", SystemCfg(is_valid=True, my_start_script="start_script_pkg.start")
+    )
+    monkeypatch.setattr(root_cfg, "running_on_rpi", False)
+    monkeypatch.setattr(bcli, "_non_windows_requirement", Mock(return_value="Stop before starting anything"))
+
+    menu.start_rpi_core()
+
+    assert "Starting RpiCore (start_script_pkg.start)..." in capsys.readouterr().out
+    assert "start_script_pkg.start" not in sys.modules
+
+
 def test_command_helpers_still_return_platform_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(root_cfg, "running_on_rpi", False)
     assert bcli.run_cmd("unused") == "This command only works on a Raspberry Pi"
@@ -280,7 +325,7 @@ def test_display_errors_prints_journal_cross_check_with_same_cutoff(
     run_cmd = Mock(return_value="Example error from the journal\nAnother error")
     monkeypatch.setattr(root_cfg, "running_on_windows", False)
     monkeypatch.setattr(bcli.api, "utc_now", Mock(return_value=now))
-    monkeypatch.setattr(bcli.device_health, "get_logs", logs)
+    monkeypatch.setattr(device_health, "get_logs", logs)
     monkeypatch.setattr(bcli.utils, "run_cmd", run_cmd)
 
     menu.display_errors()
@@ -309,11 +354,11 @@ def test_validation_reports_pass_or_fail(
     monkeypatch.setattr(root_cfg, "system_cfg", SystemCfg(is_valid=True))
     monkeypatch.setattr(root_cfg, "running_on_rpi", True)
     monkeypatch.setattr(bcli, "run_cmd", Mock(return_value="Signed in: yes"))
-    monkeypatch.setattr(bcli.device_health, "get_logs", Mock(return_value=[]))
+    monkeypatch.setattr(device_health, "get_logs", Mock(return_value=[]))
     orchestrator = Mock(dp_trees=[])
     if validation_fails:
         orchestrator.load_config.side_effect = RuntimeError("Example validation failure")
-    monkeypatch.setattr(bcli.EdgeOrchestrator, "get_instance", Mock(return_value=orchestrator))
+    monkeypatch.setattr(EdgeOrchestrator, "get_instance", Mock(return_value=orchestrator))
 
     menu.validate_device()
 
