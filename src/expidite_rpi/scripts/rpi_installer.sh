@@ -17,6 +17,8 @@
 # This script will:
 # - exit_if_run_as_root
 # - ensure_passwordless_sudo
+# - stagger_os_update by sleeping 0-20 minutes on the weekly os_update run, while RpiCore is still running
+# - wait_after_boot by sleeping 10 seconds on the @reboot run, so the network can come up
 # - stop_expidite_service
 # - install_ssh_keys for accessing the user's code repository
 # - create_and_activate_venv
@@ -33,8 +35,9 @@
 # - auto_start_if_requested to start RpiCore & DeviceManager automatically if requested in system.cfg
 # - make_persistent by adding this script to crontab to run on reboot
 #
-# This script can be called with an os_update=yes argument to trigger an OS update. Otherwise, OS update is
-# skipped.
+# Called with an os_update argument (the weekly cron entry) it also updates the OS packages. Called with a
+# reboot argument (the @reboot cron entry) it waits 10 seconds for the network first. A manual run passes no
+# argument and does neither.
 #
 # Robustness:
 # - systemd automatically restarts the RpiCore process on exit (if auto-start is enabled).
@@ -58,10 +61,12 @@ if command -v logger >/dev/null 2>&1; then
     exec > >(tee >(/usr/bin/logger -t EXPIDITE)) 2>&1
 fi
 
+os_update="no"
+boot_run="no"
 if [ "$1" == "os_update" ]; then
     os_update="yes"
-else
-    os_update="no"
+elif [ "$1" == "reboot" ]; then
+    boot_run="yes"
 fi
 
 SERVICE_USER="bee-ops"
@@ -127,12 +132,43 @@ stop_expidite_service() {
 }
 
 ##############################################################################################################
-# On reboot, os_update is set to "no".
-# Sleep for 10 seconds to allow the system to settle down after booting
+# OS updates occur on a cron job which could lead to all devices being updated at the same time. To avoid
+# overloading the network, we stagger updates by a random amount between 0 and 20 minutes.
+#
+# This must run before stop_expidite_service so that RpiCore keeps collecting data while we sleep, and after
+# export_system_cfg, which sets venv_dir.
+#
+# A new install does not sleep: someone is usually waiting for it. A new install is one with no venv yet, the
+# same test create_and_activate_venv uses to set new_install, which it does only after this has run. That
+# covers a new install run with the os_update argument; one run without it has os_update="no" here anyway.
 ##############################################################################################################
-sleep_for_ten_seconds() {
+stagger_os_update() {
     echo_header
-    sleep 10
+    if [ -z "$venv_dir" ] || [ ! -d "$HOME/$venv_dir" ]; then
+        echo "New install; not staggering."
+    elif [ "$os_update" == "yes" ]; then
+        sleep_time=$((RANDOM % 1200))
+        echo "Sleeping for $sleep_time seconds to stagger updates."
+        sleep $sleep_time
+    fi
+}
+
+##############################################################################################################
+# On the @reboot cron run only, sleep for 10 seconds to give the network time to come up before the git and
+# pip steps. expidite.service is ordered After=network-online.target, but that ordering does not cover this
+# script: cron starts it without waiting for the network, and with no network the expidite and user code
+# installs fail and are not retried until the next run. 10 seconds makes a working network more likely but
+# does not guarantee it. Manual, IoT Hub and weekly runs happen long after boot, so they skip the wait.
+#
+# This runs before stop_expidite_service so that RpiCore keeps collecting data while we sleep.
+##############################################################################################################
+wait_after_boot() {
+    echo_header
+    if [ "$boot_run" == "yes" ]; then
+        sleep 10
+    else
+        echo "Not a boot run; no wait needed."
+    fi
 }
 
 ##############################################################################################################
@@ -1609,7 +1645,7 @@ make_persistent() {
 
         # Add the script to crontab to run on reboot
         echo "Script added to crontab to run on reboot and at 2am Monday morning."
-        (crontab -l 2>/dev/null; echo "@reboot $rpi_installer_cmd") | crontab -
+        (crontab -l 2>/dev/null; echo "@reboot $rpi_installer_cmd reboot") | crontab -
         (crontab -l 2>/dev/null; echo "0 2 * * 1 $rpi_cmd_os_update") | crontab -
     fi
 }
@@ -1802,24 +1838,16 @@ exit_if_run_as_root
 # the lock under the wrong $HOME.
 acquire_installer_lock
 ensure_passwordless_sudo
-stop_expidite_service
-sleep_for_ten_seconds
 check_prerequisites
 cd "$HOME/.expidite" || { echo "Failed to change directory to $HOME/.expidite"; exit 1; }
-export_system_cfg
+export_system_cfg # Before stagger_os_update, which needs venv_dir
+stagger_os_update
+wait_after_boot
+stop_expidite_service
 set_leds_start
 install_ssh_keys
 create_and_activate_venv # Sets os_update=yes if creating a new venv
 if [ "$os_update" == "yes" ]; then
-    # OS updates occur on a cron job which could lead to all devices being updated at the same time.
-    # To avoid overloading the network, we stagger updates by a random amount between 0 and 20 minutes.
-    # The system will still be running happily while this script sleeps.
-    # A manual new install will not sleep.
-    if [ "$new_install" != "yes" ]; then
-        sleep_time=$((RANDOM % 1200))
-        echo "Sleeping for $sleep_time seconds to stagger updates."
-        sleep $sleep_time
-    fi
     install_os_packages
     install_ufw
 fi
