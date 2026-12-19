@@ -17,6 +17,7 @@
 # This script will:
 # - exit_if_run_as_root
 # - ensure_passwordless_sudo
+# - wait_after_boot by sleeping 10 seconds on the @reboot run, so the network can come up
 # - stop_expidite_service
 # - install_ssh_keys for accessing the user's code repository
 # - create_and_activate_venv
@@ -33,8 +34,9 @@
 # - auto_start_if_requested to start RpiCore & DeviceManager automatically if requested in system.cfg
 # - make_persistent by adding this script to crontab to run on reboot
 #
-# This script can be called with an os_update=yes argument to trigger an OS update. Otherwise, OS update is
-# skipped.
+# Called with an os_update argument (the weekly cron entry) it also updates the OS packages. Called with a
+# reboot argument (the @reboot cron entry) it waits 10 seconds for the network first. A manual run passes no
+# argument and does neither.
 #
 # Robustness:
 # - systemd automatically restarts the RpiCore process on exit (if auto-start is enabled).
@@ -46,10 +48,12 @@
 #   stopped sending watchdog to systemd, process killed, etc). DeviceHealth checks the NRestarts value on
 #   startup. And we reset the value here and in BCLI when stopping the service or during a normal restart.
 ##############################################################################################################
+os_update="no"
+boot_run="no"
 if [ "$1" == "os_update" ]; then
     os_update="yes"
-else
-    os_update="no"
+elif [ "$1" == "reboot" ]; then
+    boot_run="yes"
 fi
 
 SERVICE_USER="bee-ops"
@@ -128,12 +132,21 @@ stop_expidite_service() {
 }
 
 ##############################################################################################################
-# On reboot, os_update is set to "no".
-# Sleep for 10 seconds to allow the system to settle down after booting
+# On the @reboot cron run only, sleep for 10 seconds to give the network time to come up before the git and
+# pip steps. expidite.service is ordered After=network-online.target, but that ordering does not cover this
+# script: cron starts it without waiting for the network, and with no network the expidite and user code
+# installs fail and are not retried until the next run. 10 seconds makes a working network more likely but
+# does not guarantee it. Manual, IoT Hub and weekly runs happen long after boot, so they skip the wait.
+#
+# This runs before stop_expidite_service so that RpiCore keeps collecting data while we sleep.
 ##############################################################################################################
-sleep_for_ten_seconds() {
+wait_after_boot() {
     echo_header
-    sleep 10
+    if [ "$boot_run" == "yes" ]; then
+        sleep 10
+    else
+        echo "Not a boot run; no wait needed."
+    fi
 }
 
 ##############################################################################################################
@@ -1647,7 +1660,7 @@ make_persistent() {
 
         # Add the script to crontab to run on reboot
         echo "Script added to crontab to run on reboot and at 2am Monday morning."
-        (crontab -l 2>/dev/null; echo "@reboot $rpi_installer_cmd") | crontab -
+        (crontab -l 2>/dev/null; echo "@reboot $rpi_installer_cmd reboot") | crontab -
         (crontab -l 2>/dev/null; echo "0 2 * * 1 $rpi_cmd_os_update") | crontab -
     fi
 }
@@ -1841,8 +1854,8 @@ exit_if_run_as_root
 # the lock under the wrong $HOME.
 acquire_installer_lock
 ensure_passwordless_sudo
+wait_after_boot
 stop_expidite_service
-sleep_for_ten_seconds
 check_prerequisites
 cd "$HOME/.expidite" || { echo "Failed to change directory to $HOME/.expidite"; exit 1; }
 export_system_cfg
