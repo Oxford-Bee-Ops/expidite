@@ -632,26 +632,27 @@ install_ufw() {
     fi
     sudo apt-get install -y ufw
 
-    # Clear any current rules
-    sudo ufw --force reset
-
-    # Allow IGMP broadcast traffic
+    # ufw already lets in replies to outbound traffic (so IoT Hub, blob storage, DNS, NTP and apt need no
+    # rule), DHCP replies, mDNS and loopback (which the on-demand SSH tunnel uses to reach sshd). Inbound
+    # rules are only needed for servers the device runs, plus IGMP so multicast group membership (and so
+    # mDNS) survives IGMP-snooping switches.
+    sudo ufw default deny incoming
+    sudo ufw default allow outgoing
+    # No reset: that would also wipe rules added outside this installer, such as bee_ops' Ray cluster rule.
     sudo ufw allow proto igmp from any to 224.0.0.1
     sudo ufw allow proto igmp from any to 224.0.0.251
-    # Allow SSH on 22 and FTP on 21
-    #sudo ufw allow 21
     sudo ufw allow 22
-    # Allow DNS on 53
-    sudo ufw allow 53
-    # Allow DHCP on 67 / 68
-    sudo ufw allow 67/udp
-    sudo ufw allow 68/udp
-    # Allow NTP on 123
-    #sudo ufw allow 123
-    # Allow HTTPS on 443
-    sudo ufw allow 443
-    # Re-enable the firewall
-    sudo ufw --force enable
+    # Delete rules earlier installers added for servers the device doesn't run.
+    local rule
+    for rule in "allow 53" "allow 67/udp" "allow 68/udp" "allow 443" "allow 5000"; do
+        if sudo ufw show added | grep -qxF "ufw $rule"; then
+            # shellcheck disable=SC2086 # The rule is meant to split into ufw arguments.
+            sudo ufw delete $rule
+        fi
+    done
+    if ! sudo ufw status | grep -qx "Status: active"; then
+        sudo ufw --force enable
+    fi
 }
 
 ##############################################################################################################
