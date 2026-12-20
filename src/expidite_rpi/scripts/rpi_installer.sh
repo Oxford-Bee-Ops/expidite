@@ -473,17 +473,28 @@ declare venv_dir expidite_git_branch my_git_repo_url my_git_branch my_git_ssh_pr
     my_package_name my_start_script auto_start auto_start_management_service manage_leds enable_firewall \
     enable_volatile_logs enable_i2c enable_bluetooth
 
+trim_whitespace() {
+    local s=$1
+    s="${s#"${s%%[![:space:]]*}"}"
+    s="${s%"${s##*[![:space:]]}"}"
+    printf '%s' "$s"
+}
+
 export_system_cfg() {
     [ -f "$HOME/.expidite/system.cfg" ] || stop "Error: system.cfg file is missing in $HOME/.expidite"
     dos2unix -q "$HOME/.expidite/system.cfg" || stop "Failed to convert system.cfg to Unix format"
-    while IFS='=' read -r key value; do
-        # Strip any surrounding whitespace from key and value
-        key=$(echo "$key" | xargs)
-        value=$(echo "$value" | xargs)
+    local key value
+    # The || reads a last line that has no newline after it.
+    while IFS='=' read -r key value || [ -n "$key" ]; do
+        # Not xargs, which fails on an apostrophe, as in a comment like "# Show the device's status".
+        key=$(trim_whitespace "$key")
+        value=$(trim_whitespace "$value")
         if [[ $key != \#* && $key != "" ]]; then
             if [[ $key =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]]; then
-                # Strip surrounding quotes from the value
-                value=$(echo "$value" | sed -e 's/^"//' -e 's/"$//')
+                # Strip one pair of surrounding double or single quotes from the value.
+                if [[ $value =~ ^\"(.*)\"$ || $value =~ ^\'(.*)\'$ ]]; then
+                    value=${BASH_REMATCH[1]}
+                fi
                 export "$key"="$value"
             else
                 warn "Skipping invalid key '$key' in system.cfg"
