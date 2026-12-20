@@ -632,7 +632,7 @@ install_os_packages() {
         sudo apt-get \
             "${apt_dpkg_opts[@]}" \
             install -y \
-            pip git libsystemd-dev ffmpeg python3-scipy libcamera-dev python3-picamera2 \
+            pip git libsystemd-dev ffmpeg libcamera-dev python3-picamera2 \
             python3-smbus || warn "Failed to install sensor packages"
     fi
     # If we install the lite version (no desktop), we need to install the full version of rpicam-apps
