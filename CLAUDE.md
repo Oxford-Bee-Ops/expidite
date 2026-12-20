@@ -17,6 +17,7 @@ ruff format               # Code formatting
 ruff check --fix          # Linting
 ty check                  # Fast type checking
 mypy                      # Comprehensive type checking
+shellcheck src/expidite_rpi/scripts/*.sh   # Shell script linting
 pytest                    # Run unit tests
 ```
 

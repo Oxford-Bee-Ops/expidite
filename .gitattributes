@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# Shell scripts run on the Raspberry Pis, where bash rejects CRLF, and shellcheck rejects it too: keep them LF
+# in Windows checkouts as well.
+*.sh text eol=lf

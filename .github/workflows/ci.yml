@@ -64,6 +64,10 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: uv run --no-sync mypy
 
+      - name: shellcheck
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: uv run --no-sync shellcheck src/expidite_rpi/scripts/*.sh
+
       - name: Unit tests
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: uv run --no-sync pytest -m unittest

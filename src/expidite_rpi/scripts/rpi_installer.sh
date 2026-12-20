@@ -55,6 +55,36 @@ fi
 SERVICE_USER="bee-ops"
 
 ##############################################################################################################
+# Output helpers.
+##############################################################################################################
+# Echo a header for clear separation of the rpi_installer output.
+echo_header() {
+    printf '#%.0s' {1..120}
+    echo
+    echo "# $1"
+    printf '#%.0s' {1..120}
+    echo
+}
+
+# Run one step of the installer: print a header, then call the step's function. The header is the title, if
+# one is given, otherwise the function's name.
+run_step() {
+    echo_header "${2:-$1}"
+    "$1"
+}
+
+# Report an error and stop the installer.
+stop() {
+    echo "$*" >&2
+    exit 1
+}
+
+# Report a problem that the installer carries on past.
+warn() {
+    echo "Warning: $*" >&2
+}
+
+##############################################################################################################
 # Refuse to run as root / under sudo.
 #
 # This script must run as the unprivileged service user ($SERVICE_USER); it escalates with `sudo` internally
@@ -63,7 +93,6 @@ SERVICE_USER="bee-ops"
 # systemd User= settings all end up associated with the wrong user.
 ##############################################################################################################
 exit_if_run_as_root() {
-    echo_header
     if [ "$(id -u)" -eq 0 ]; then
         echo "ERROR: rpi_installer.sh must NOT be run as root or with sudo." >&2
         echo "It runs as the '$SERVICE_USER' user and uses sudo internally only where required." >&2
@@ -79,7 +108,6 @@ exit_if_run_as_root() {
 # Ensure passwordless sudo is configured (Raspberry Pi Imager does not do this automatically).
 ##############################################################################################################
 ensure_passwordless_sudo() {
-  echo_header
     if ! sudo -n true 2>/dev/null; then
         echo "Passwordless sudo not configured. Setting up sudoers configuration..."
         # This requires entering the password once to set up passwordless sudo.
@@ -95,7 +123,6 @@ ensure_passwordless_sudo() {
 # Prevent the Expidite RpiCore process from running while rpi_installer runs.
 ##############################################################################################################
 stop_expidite_service() {
-  echo_header
   # Stop the service if it is currently running.
   # `systemctl stop` sends SIGTERM, which RpiCore turns into a graceful shutdown (flushing journals and
   # spilling unsent uploads to the disk spool), and blocks until every process in the service cgroup has
@@ -105,9 +132,9 @@ stop_expidite_service() {
   if systemctl is-active --quiet expidite.service; then
       echo "Stopping expidite.service gracefully (may take a few minutes to flush data)..."
       if ! sudo systemctl stop expidite.service; then
-          echo "Warning: failed to stop expidite.service; killing it"
-          sudo systemctl kill --signal=SIGKILL --kill-whom=all expidite.service || echo "Warning: failed to kill expidite.service"
-          sudo systemctl stop expidite.service || echo "Warning: failed to stop expidite.service after kill"
+          warn "failed to stop expidite.service; killing it"
+          sudo systemctl kill --signal=SIGKILL --kill-whom=all expidite.service || warn "failed to kill expidite.service"
+          sudo systemctl stop expidite.service || warn "failed to stop expidite.service after kill"
       fi
   fi
   # Reset the restart counter so the upgrade isn't mistaken for an abnormal restart.
@@ -126,7 +153,6 @@ stop_expidite_service() {
 # covers a new install run with the os_update argument; one run without it has os_update="no" here anyway.
 ##############################################################################################################
 stagger_os_update() {
-    echo_header
     if [ -z "$venv_dir" ] || [ ! -d "$HOME/$venv_dir" ]; then
         echo "New install; not staggering."
     elif [ "$os_update" == "yes" ]; then
@@ -146,7 +172,6 @@ stagger_os_update() {
 # This runs before stop_expidite_service so that RpiCore keeps collecting data while we sleep.
 ##############################################################################################################
 wait_after_boot() {
-    echo_header
     if [ "$boot_run" == "yes" ]; then
         sleep 10
     else
@@ -158,23 +183,10 @@ wait_after_boot() {
 # Check pre-requisites.
 ##############################################################################################################
 check_prerequisites() {
-    echo_header "Check pre-requisites"
-    if [ ! -d "$HOME/.expidite" ]; then
-        echo "Error: $HOME/.expidite directory is missing"
-        exit 1
-    fi
-    if [ ! -f "$HOME/.expidite/system.cfg" ]; then
-        echo "Error: system.cfg file is missing in $HOME/.expidite"
-        exit 1
-    fi
-    if [ ! -f "$HOME/.expidite/keys.env" ]; then
-        echo "Error: keys.env file is missing in $HOME/.expidite"
-        exit 1
-    fi
-    if ! command -v sudo >/dev/null 2>&1; then
-        echo "Error: sudo is not installed or not available"
-        exit 1
-    fi
+    [ -d "$HOME/.expidite" ] || stop "Error: $HOME/.expidite directory is missing"
+    [ -f "$HOME/.expidite/system.cfg" ] || stop "Error: system.cfg file is missing in $HOME/.expidite"
+    [ -f "$HOME/.expidite/keys.env" ] || stop "Error: keys.env file is missing in $HOME/.expidite"
+    command -v sudo >/dev/null 2>&1 || stop "Error: sudo is not installed or not available"
 
     # Check ssh is enabled
     if ! systemctl is-active --quiet ssh; then
@@ -190,8 +202,7 @@ check_prerequisites() {
     else
         echo "!!! 32-bit OS detected !!!"
         echo "RpiCore is not supported on 32-bit OS because key packages like Ultralytics require 64-bit."
-        echo "Please install a 64-bit OS and re-run this script."
-        exit 1
+        stop "Please install a 64-bit OS and re-run this script."
     fi
     echo "All pre-requisites are met."
 
@@ -205,7 +216,7 @@ check_prerequisites() {
 
     if [ -f "$REBOOT_COUNT_FILE" ]; then
         reboot_count=$(<"$REBOOT_COUNT_FILE")
-        last_reboot_time=$(<"$REBOOT_TIMESTAMP_FILE" 2>/dev/null || echo "0")
+        last_reboot_time=$(cat "$REBOOT_TIMESTAMP_FILE" 2>/dev/null || echo "0")
         time_since_reboot=$((current_time - last_reboot_time))
 
         # If we've rebooted more than 3 times in the last hour, stop rebooting
@@ -456,13 +467,15 @@ heal_broken_install() {
 ##############################################################################################################
 # Read system.cfg file and export the key-value pairs found.
 ##############################################################################################################
+# The system.cfg settings this script reads. Declared (but not set) so that shellcheck knows where they come
+# from.
+declare venv_dir expidite_git_branch my_git_repo_url my_git_branch my_git_ssh_private_key_file \
+    my_package_name my_start_script auto_start auto_start_management_service manage_leds enable_firewall \
+    enable_volatile_logs enable_i2c enable_bluetooth
+
 export_system_cfg() {
-    echo_header
-    if [ ! -f "$HOME/.expidite/system.cfg" ]; then
-        echo "Error: system.cfg file is missing in $HOME/.expidite"
-        exit 1
-    fi
-    dos2unix -q "$HOME/.expidite/system.cfg" || { echo "Failed to convert system.cfg to Unix format"; exit 1; }
+    [ -f "$HOME/.expidite/system.cfg" ] || stop "Error: system.cfg file is missing in $HOME/.expidite"
+    dos2unix -q "$HOME/.expidite/system.cfg" || stop "Failed to convert system.cfg to Unix format"
     while IFS='=' read -r key value; do
         # Strip any surrounding whitespace from key and value
         key=$(echo "$key" | xargs)
@@ -473,7 +486,7 @@ export_system_cfg() {
                 value=$(echo "$value" | sed -e 's/^"//' -e 's/"$//')
                 export "$key"="$value"
             else
-                echo "Warning: Skipping invalid key '$key' in system.cfg"
+                warn "Skipping invalid key '$key' in system.cfg"
             fi
         fi
     done < "$HOME/.expidite/system.cfg"
@@ -491,17 +504,15 @@ export_system_cfg() {
 ##############################################################################################################
 TMP_FLAGS_DIR="/expidite/tmp/tmp_flags"
 set_leds_start() {
-    echo_header
     if [ "$manage_leds" == "Yes" ]; then
-        mkdir -p "$TMP_FLAGS_DIR" || { echo "Failed to create flags directory"; }
-        echo "red:blink:0.25" > "$TMP_FLAGS_DIR/LED_STATUS" || { echo "Failed to set LED status"; }
+        mkdir -p "$TMP_FLAGS_DIR" || warn "Failed to create flags directory"
+        echo "red:blink:0.25" > "$TMP_FLAGS_DIR/LED_STATUS" || warn "Failed to set LED status"
     fi
 }
 
 set_leds_end() {
-    echo_header
     if [ "$manage_leds" == "Yes" ]; then
-        echo "red:on" > "$TMP_FLAGS_DIR/LED_STATUS" || { echo "Failed to set LED status"; }
+        echo "red:on" > "$TMP_FLAGS_DIR/LED_STATUS" || warn "Failed to set LED status"
     fi
 }
 
@@ -509,8 +520,6 @@ set_leds_end() {
 # Install SSH keys from the ./expidite directory to the ~/.ssh directory.
 ##############################################################################################################
 install_ssh_keys() {
-    echo_header "Install SSH keys"
-
     # Skip if the SSH keys already exist
     if [ -f "$HOME/.ssh/$my_git_ssh_private_key_file" ]; then
         echo "SSH keys already installed."
@@ -519,8 +528,8 @@ install_ssh_keys() {
 
     # Otherwise, create the ~/.ssh directory if it doesn't exist
     if [ ! -d "$HOME/.ssh" ]; then
-        mkdir -p "$HOME/.ssh" || { echo "Failed to create ~/.ssh directory"; exit 1; }
-        chmod 700 "$HOME/.ssh" || { echo "Failed to set permissions for ~/.ssh directory"; exit 1; }
+        mkdir -p "$HOME/.ssh" || stop "Failed to create ~/.ssh directory"
+        chmod 700 "$HOME/.ssh" || stop "Failed to set permissions for ~/.ssh directory"
     fi
 
     # Only install keys if $my_git_ssh_private_key_file is set in the system.cfg file
@@ -529,8 +538,10 @@ install_ssh_keys() {
     else
         # Copy the users private key file to the ~/.ssh directory
         if [ -f "$HOME/.expidite/$my_git_ssh_private_key_file" ]; then
-            cp "$HOME/.expidite/$my_git_ssh_private_key_file" "$HOME/.ssh/" || { echo "Failed to copy $my_git_ssh_private_key_file to ~/.ssh"; exit 1; }
-            chmod 600 "$HOME/.ssh/$my_git_ssh_private_key_file" || { echo "Failed to set permissions for $my_git_ssh_private_key_file"; exit 1; }
+            cp "$HOME/.expidite/$my_git_ssh_private_key_file" "$HOME/.ssh/" \
+                || stop "Failed to copy $my_git_ssh_private_key_file to ~/.ssh"
+            chmod 600 "$HOME/.ssh/$my_git_ssh_private_key_file" \
+                || stop "Failed to set permissions for $my_git_ssh_private_key_file"
         else
             echo "Error: Private key file $my_git_ssh_private_key_file does not exist in $HOME/.expidite"
             # This is not a fatal error (it may be intentional if a public repo), but we need to warn the user
@@ -550,11 +561,7 @@ install_ssh_keys() {
 # The venv location is specified in the system.cfg (venv_dir).
 ##############################################################################################################
 create_and_activate_venv() {
-    echo_header
-    if [ -z "$venv_dir" ]; then
-        echo "Error: venv_dir is not set in system.cfg"
-        exit 1
-    fi
+    [ -n "$venv_dir" ] || stop "Error: venv_dir is not set in system.cfg"
 
     # Check if the venv directory already exists
     if [ -d "$HOME/$venv_dir" ]; then
@@ -563,7 +570,7 @@ create_and_activate_venv() {
     else
         # Create the virtual environment
         echo "Creating virtual environment at $venv_dir..."
-        python -m venv "$HOME/$venv_dir" --system-site-packages || { echo "Failed to create virtual environment"; exit 1; }
+        python -m venv "$HOME/$venv_dir" --system-site-packages || stop "Failed to create virtual environment"
         echo "Virtual environment created successfully."
 
         # Export a variable to indicate that this was a new install and that an os update is required
@@ -572,10 +579,7 @@ create_and_activate_venv() {
     fi
 
     # Ensure the virtual environment exists before activating
-    if [ ! -f "$HOME/$venv_dir/bin/activate" ]; then
-        echo "Error: Virtual environment activation script not found"
-        exit 1
-    fi
+    [ -f "$HOME/$venv_dir/bin/activate" ] || stop "Error: Virtual environment activation script not found"
 
     # pip never prunes ~/.cache/pip. Installs here pass --no-cache-dir, but the pip that installs build tools
     # such as setuptools when a package is built from source doesn't inherit it, and pip run by hand uses the
@@ -584,7 +588,8 @@ create_and_activate_venv() {
     find "$HOME/.cache/pip" -type f -mtime +30 -delete 2>/dev/null
 
     echo "Activating virtual environment..."
-    source "$HOME/$venv_dir/bin/activate" || { echo "Failed to activate virtual environment"; exit 1; }
+    # shellcheck source=/dev/null
+    source "$HOME/$venv_dir/bin/activate" || stop "Failed to activate virtual environment"
 }
 
 ##############################################################################################################
@@ -593,14 +598,12 @@ create_and_activate_venv() {
 # the system package manager to install them.
 ##############################################################################################################
 install_os_packages() {
-    echo_header "Install OS packages"
     apt_dpkg_opts=(
         -o Dpkg::Options::="--force-confdef"
         -o Dpkg::Options::="--force-confold"
     )
-    sudo apt-get update && sudo apt-get \
-        "${apt_dpkg_opts[@]}" \
-        upgrade -y || { echo "Failed to update package list"; }
+    { sudo apt-get update && sudo apt-get "${apt_dpkg_opts[@]}" upgrade -y; } \
+        || warn "Failed to update package list"
     if is_pi_zero; then
         # A Pi Zero has its own package list, which has no rpi-connect-lite.
         base_packages=(
@@ -621,20 +624,20 @@ install_os_packages() {
             python3-dev
         )
         sudo apt-get "${apt_dpkg_opts[@]}" install -y "${base_packages[@]}" \
-            || { echo "Failed to install base packages"; }
+            || warn "Failed to install base packages"
 
         echo "Installing science stack for pandas/scipy/opencv."
-        sudo apt-get install -y "${science_packages[@]}" || { echo "Failed to install science stack"; }
+        sudo apt-get install -y "${science_packages[@]}" || warn "Failed to install science stack"
     else
         sudo apt-get \
             "${apt_dpkg_opts[@]}" \
             install -y \
             pip git libsystemd-dev ffmpeg python3-scipy libcamera-dev python3-picamera2 \
-            python3-smbus || { echo "Failed to install sensor packages"; }
+            python3-smbus || warn "Failed to install sensor packages"
     fi
     # If we install the lite version (no desktop), we need to install the full version of rpicam-apps
     # Otherwise we get ERROR: *** Unable to find an appropriate H.264 codec ***
-    sudo apt-get purge -y rpicam-apps-lite || { echo "Failed to remove rpicam-apps-lite"; }
+    sudo apt-get purge -y rpicam-apps-lite || warn "Failed to remove rpicam-apps-lite"
     if is_pi_zero; then
         camera_python_packages=(
             libcamera-dev
@@ -642,14 +645,14 @@ install_os_packages() {
             rpicam-apps
         )
         sudo apt-get install -y "${camera_python_packages[@]}" \
-            || { echo "Failed to install camera packages"; }
+            || warn "Failed to install camera packages"
     else
         sudo apt-get install -y rpi-connect-lite rpicam-apps \
-            || { echo "Failed to install rpi connect and rpicam-apps"; }
+            || warn "Failed to install rpi connect and rpicam-apps"
     fi
-    sudo apt-get autoremove -y || { echo "Failed to remove unnecessary packages"; }
+    sudo apt-get autoremove -y || warn "Failed to remove unnecessary packages"
     # apt-get keeps every download; so cleanup old versions.
-    sudo apt-get clean || { echo "Failed to clean apt cache"; }
+    sudo apt-get clean || warn "Failed to clean apt cache"
     echo "OS packages installed successfully."
     # A reboot is always required after installing packages, otherwise the system is unstable
     # (eg rpicam broken pipe)
@@ -660,7 +663,6 @@ install_os_packages() {
 # Install the Uncomplicated Firewall and set appropriate rules.
 ##############################################################################################################
 install_ufw() {
-    echo_header
     # If enable_firewall="Yes"
     if [ "$enable_firewall" != "Yes" ]; then
         echo "Firewall installation skipped as enable_firewall is not set to 'Yes'."
@@ -695,7 +697,6 @@ install_ufw() {
 # Install expidite's RpiCore
 ##############################################################################################################
 install_expidite() {
-    echo_header "Install expidite from GitHub"
     EXP_HASH_FILE="$HOME/.expidite/flags/expidite-repo-last-hash"
     current_version=$(pip show expidite | grep Version)
     echo "Current version: $current_version"
@@ -706,12 +707,13 @@ install_expidite() {
         rm -f "$EXP_HASH_FILE"
     fi
 
-    source "$HOME/$venv_dir/bin/activate" || { echo "Failed to activate virtual environment"; exit 1; }
+    # shellcheck source=/dev/null
+    source "$HOME/$venv_dir/bin/activate" || stop "Failed to activate virtual environment"
 
     # If git doesn't exist, then the previous OS update failed part way through; re-run it.
     if ! command -v git >/dev/null 2>&1; then
         echo "Git is not installed. Re-running OS package installation."
-        install_os_packages
+        run_step install_os_packages "Install OS packages"
     fi
 
     ##########################################################################################################
@@ -720,7 +722,7 @@ install_expidite() {
     ##########################################################################################################
     # Check if the branch exists
     if ! git ls-remote --heads https://github.com/oxford-bee-ops/expidite.git "$expidite_git_branch" > /dev/null; then
-        echo "Warning: Branch '$expidite_git_branch' does not exist in the repository."
+        warn "Branch '$expidite_git_branch' does not exist in the repository."
     fi
 
     # 1. Get remote HEAD commit hash (using HTTPS since expidite is a public repository)
@@ -795,14 +797,12 @@ install_expidite() {
 
     # Make sure the rpi_installer.sh script is executable
     # Check the script is in the venv directory
-    if [ ! -f "$HOME/$venv_dir/scripts/rpi_installer.sh" ]; then
-        echo "Error: rpi_installer.sh not found in $HOME/$venv_dir/scripts/"
-        exit 1
-    fi
+    [ -f "$HOME/$venv_dir/scripts/rpi_installer.sh" ] \
+        || stop "Error: rpi_installer.sh not found in $HOME/$venv_dir/scripts/"
     # Ensure the scripts are executable
     if [ -d "$HOME/$venv_dir/scripts" ]; then
-        chmod +x $HOME/$venv_dir/scripts/*.sh || { echo "Failed to make $HOME/$venv_dir/scripts/*.sh executable"; exit 1; }
-        chmod +x $HOME/$venv_dir/scripts/*.py || { echo "Failed to make $HOME/$venv_dir/scripts/*.py executable"; exit 1; }
+        chmod +x "$HOME/$venv_dir/scripts"/*.sh || stop "Failed to make $HOME/$venv_dir/scripts/*.sh executable"
+        chmod +x "$HOME/$venv_dir/scripts"/*.py || stop "Failed to make $HOME/$venv_dir/scripts/*.py executable"
         echo "Scripts made executable."
     else
         echo "Error: $HOME/$venv_dir/scripts/ directory not found"
@@ -871,14 +871,12 @@ restore_expidite_if_overridden() {
             echo "Expidite was changed ($_saved_expidite_version -> $exp_ver) by user-code install."
             echo "Restoring expidite from branch $expidite_git_branch..."
             pip_install "git+https://github.com/oxford-bee-ops/expidite.git@$expidite_git_branch" \
-                || echo "Warning: Failed to restore expidite from branch $expidite_git_branch"
+                || warn "Failed to restore expidite from branch $expidite_git_branch"
         fi
     fi
 }
 
 install_user_code() {
-    echo_header "Install user's code"
-
     if [ -z "$my_package_name" ]; then
         install_user_code_from_git_clone
     else
@@ -915,8 +913,7 @@ install_user_code_from_package() {
 ##############################################################################################################
 install_user_code_from_git_clone() {
     if [ -z "$my_git_repo_url" ] || [ -z "$my_git_branch" ]; then
-        echo "Error: my_git_repo_url or my_git_branch is not set in system.cfg"
-        exit 1
+        stop "Error: my_git_repo_url or my_git_branch is not set in system.cfg"
     fi
 
     ##########################################################################################################
@@ -950,7 +947,7 @@ install_user_code_from_git_clone() {
             ssh-keyscan github.com >> "$HOME/.ssh/known_hosts"
         fi
     elif [ -n "$my_git_ssh_private_key_file" ]; then
-        echo "Warning: SSH key file $my_git_ssh_private_key_file specified but not found at ~/.ssh/$my_git_ssh_private_key_file"
+        warn "SSH key file $my_git_ssh_private_key_file specified but not found at ~/.ssh/$my_git_ssh_private_key_file"
         echo "Falling back to HTTPS for public repository access."
         use_ssh="false"
     else
@@ -978,13 +975,14 @@ install_user_code_from_git_clone() {
         rm -f "$HASH_FILE"
         echo "Fresh install detected; cleared cached user repo hash."
     elif [ -z "$current_version" ]; then
-        echo "Warning: Could not determine installed version for '$project_name' via pip show."
+        warn "Could not determine installed version for '$project_name' via pip show."
         echo "Proceeding with hash-based change detection using cached hash file."
     else
         echo "Current version: $current_version"
     fi
 
-    source "$HOME/$venv_dir/bin/activate" || { echo "Failed to activate virtual environment"; exit 1; }
+    # shellcheck source=/dev/null
+    source "$HOME/$venv_dir/bin/activate" || stop "Failed to activate virtual environment"
 
     # 1. Get remote HEAD commit hash using the appropriate URL format
     if [ "$use_ssh" == "true" ]; then
@@ -1071,7 +1069,6 @@ install_user_code_from_git_clone() {
 # devices with under 1.5GB of RAM)
 ##############################################################################################################
 set_log_storage_volatile() {
-    echo_header
     if [ "$enable_volatile_logs" != "Yes" ]; then
         echo "Skip making storage volatile as enable_volatile_logs is not set to 'Yes'."
         return
@@ -1120,7 +1117,6 @@ set_log_storage_volatile() {
 # If we're running off an SSD, we mount /expidite on the SSD.
 ##############################################################################################################
 create_mount() {
-    echo_header
     mountpoint="/expidite"
 
     # Create the mount point directory if it doesn't exist
@@ -1170,7 +1166,7 @@ create_mount() {
 
             # ...and then add the new lines
             fstab_entry="tmpfs $mountpoint tmpfs defaults,size=$mount_size,uid=$SERVICE_USER,gid=$SERVICE_USER 0 0"
-            echo $fstab_entry
+            echo "$fstab_entry"
 
             # Create the mount
             sudo mount -t tmpfs -o size=$mount_size tmpfs $mountpoint
@@ -1233,7 +1229,6 @@ configure_swap() {
 # stop ordering; normal systemd dependencies keep the filesystem and journal available.
 ##############################################################################################################
 install_boot_history_service() {
-    echo_header
     SERVICE_USER="bee-ops"
     SERVICE_HOME="/home/$SERVICE_USER"
     PYTHON_BIN="$SERVICE_HOME/$venv_dir/bin/python"
@@ -1274,7 +1269,6 @@ EOF
 # Runs:	sudo raspi-config nonint do_i2c 0
 ##############################################################################################################
 enable_i2c() {
-    echo_header
     if [ "$enable_i2c" == "Yes" ]; then
         # Only run do_i2c when I2C is off, because we've seen /boot/firmware/config.txt corrupted, possibly by
         # this edit racing something else. get_i2c only reads config.txt, from wherever this OS keeps it, and
@@ -1296,7 +1290,6 @@ enable_i2c() {
 # this way needs no reboot. A failed step is reported and the function returns 1, but setup continues.
 ##############################################################################################################
 enable_bluetooth() {
-    echo_header
     local failed=() state
     if [ "$enable_bluetooth" == "Yes" ]; then
         # Unblock the radio first so that bluetoothd can power the adapter on when it starts
@@ -1310,7 +1303,7 @@ enable_bluetooth() {
         state="off"
     fi
     if [ ${#failed[@]} -gt 0 ]; then
-        echo "Warning: Bluetooth may not be fully $state. These steps failed: ${failed[*]}"
+        warn "Bluetooth may not be fully $state. These steps failed: ${failed[*]}"
         return 1
     fi
     echo "Bluetooth is $state."
@@ -1321,7 +1314,6 @@ enable_bluetooth() {
 # The device_id is the wlan0 mac address with the colons removed
 ##############################################################################################################
 set_hostname() {
-    echo_header
     if [ ! -f /sys/class/net/wlan0/address ]; then
         echo "Error: wlan0 interface not found."
         return 1
@@ -1341,7 +1333,7 @@ set_hostname() {
 
     # Set the new hostname
     echo "Setting hostname to $new_hostname..."
-    sudo hostnamectl set-hostname "$new_hostname" || { echo "Failed to set hostname"; exit 1; }
+    sudo hostnamectl set-hostname "$new_hostname" || stop "Failed to set hostname"
 
     # Update /etc/hosts file
     if ! grep -q "$new_hostname" /etc/hosts; then
@@ -1361,7 +1353,6 @@ set_hostname() {
 # Create an alias for the bcli command
 ##############################################################################################################
 alias_bcli() {
-    echo_header
     # Create an alias for the bcli command
     if ! grep -qs "alias bcli=" "$HOME/.bashrc"; then
         echo "alias bcli='source ~/$venv_dir/bin/activate && bcli'" >> ~/.bashrc
@@ -1369,6 +1360,7 @@ alias_bcli() {
     else
         echo "Alias for bcli already exists in .bashrc."
     fi
+    # shellcheck source=/dev/null
     source ~/.bashrc
 }
 
@@ -1378,8 +1370,6 @@ alias_bcli() {
 # on a device with no connectivity.
 ##############################################################################################################
 wait_for_ntp_sync() {
-  echo_header
-
   MAX_WAIT=60
   WAITED=0
 
@@ -1402,7 +1392,6 @@ wait_for_ntp_sync() {
 # time-sync.target, not boot.
 ##############################################################################################################
 enable_wait_for_ntp_sync_at_boot() {
-    echo_header
     TIME_WAIT_SYNC_DROPIN_DIR="/etc/systemd/system/systemd-time-wait-sync.service.d"
 
     sudo mkdir -p "$TIME_WAIT_SYNC_DROPIN_DIR"
@@ -1481,8 +1470,6 @@ EOF
 # Remove expidite as a systemd service.
 ##############################################################################################################
 remove_expidite_service() {
-    echo_header
-
     SERVICE_FILE="/etc/systemd/system/expidite.service"
 
     if [ ! -f "$SERVICE_FILE" ]; then
@@ -1492,11 +1479,11 @@ remove_expidite_service() {
 
     # Stop the service if it is currently running.
     if systemctl is-active --quiet expidite.service; then
-        sudo systemctl stop expidite.service || echo "Warning: failed to stop expidite.service"
+        sudo systemctl stop expidite.service || warn "failed to stop expidite.service"
     fi
 
     # Disable the service so it no longer starts automatically.
-    sudo systemctl disable expidite.service || echo "Warning: failed to disable expidite.service"
+    sudo systemctl disable expidite.service || warn "failed to disable expidite.service"
 
     # Remove the service file and reload the daemon.
     sudo rm -f "$SERVICE_FILE"
@@ -1508,7 +1495,6 @@ remove_expidite_service() {
 # Install the expidite management service (IoT Hub) as a systemd service.
 ##############################################################################################################
 install_management_service() {
-    echo_header
     MGMT_SERVICE_FILE="/etc/systemd/system/expidite-management.service"
     SERVICE_HOME="/home/$SERVICE_USER"
     PYTHON_BIN="$SERVICE_HOME/$venv_dir/bin/python"
@@ -1546,7 +1532,6 @@ EOF
 # Remove the expidite management service systemd service.
 ##############################################################################################################
 remove_management_service() {
-    echo_header
     MGMT_SERVICE_FILE="/etc/systemd/system/expidite-management.service"
 
     if [ ! -f "$MGMT_SERVICE_FILE" ]; then
@@ -1555,10 +1540,10 @@ remove_management_service() {
     fi
 
     if systemctl is-active --quiet expidite-management.service; then
-        sudo systemctl stop expidite-management.service || echo "Warning: failed to stop expidite-management.service"
+        sudo systemctl stop expidite-management.service || warn "failed to stop expidite-management.service"
     fi
 
-    sudo systemctl disable expidite-management.service || echo "Warning: failed to disable expidite-management.service"
+    sudo systemctl disable expidite-management.service || warn "failed to disable expidite-management.service"
     sudo rm -f "$MGMT_SERVICE_FILE"
     sudo systemctl daemon-reload
     echo "expidite-management.service removed."
@@ -1584,8 +1569,6 @@ remove_management_service() {
 # __init__.py files are common throughout site-packages, so it cannot tell damage from normal.
 ##############################################################################################################
 verify_expidite_install() {
-    echo_header
-
     if expidite_imports_ok; then
         echo "Install verification passed: $EXPIDITE_IMPORT_RESULT"
         rm -f "$HOME/.expidite/flags/install_verification_failed"
@@ -1629,8 +1612,6 @@ reboot_is_pending() {
 # Note that this service is also started and stopped from bcli when the user manually starts/stops it.
 ##############################################################################################################
 auto_start_if_requested() {
-    echo_header
-
     if [ "$auto_start" == "Yes" ]; then
         install_expidite_service
 
@@ -1647,16 +1628,19 @@ auto_start_if_requested() {
         else
             # start is idempotent (no-op if already running).
             echo "Auto-starting Expidite RpiCore..."
-            sudo systemctl start expidite.service && echo "Expidite RpiCore started (or already running)." \
-                || echo "Warning: systemctl start expidite.service failed; check 'journalctl -u expidite'"
+            if sudo systemctl start expidite.service; then
+                echo "Expidite RpiCore started (or already running)."
+            else
+                warn "systemctl start expidite.service failed; check 'journalctl -u expidite'"
+            fi
         fi
     else
         echo "Auto-start is not enabled in system.cfg or not appropriate to this install type."
-        remove_expidite_service
+        run_step remove_expidite_service
     fi
 
     if [ "$auto_start_management_service" == "Yes" ]; then
-        install_management_service
+        run_step install_management_service
 
         # Deliberately NOT gated on install verification. This service is the remote-access lifeline (IoT
         # Hub), so on a device we already know to be broken it is the one thing most worth having running.
@@ -1666,12 +1650,15 @@ auto_start_if_requested() {
             echo "Reboot pending at end of install; Expidite Management Service will auto-start after the reboot."
         else
             echo "Auto-starting Expidite Management Service..."
-            sudo systemctl start expidite-management.service && echo "Expidite Management Service started (or already running)." \
-                || echo "Warning: failed to start expidite-management.service; check 'journalctl -u expidite-management'"
+            if sudo systemctl start expidite-management.service; then
+                echo "Expidite Management Service started (or already running)."
+            else
+                warn "failed to start expidite-management.service; check 'journalctl -u expidite-management'"
+            fi
         fi
     else
         echo "Auto-start Management Service is not enabled in system.cfg or not appropriate to this install type."
-        remove_management_service
+        run_step remove_management_service
     fi
 }
 
@@ -1679,7 +1666,6 @@ auto_start_if_requested() {
 # Make this script persistent by adding it to crontab to run on reboot.
 ##############################################################################################################
 make_persistent() {
-    echo_header
     if [ "$auto_start" == "Yes" ]; then
         # Run the copy that pip installs in the venv, not this file: on a new device this file is the copy put
         # there by hand, which never gets updated.
@@ -1715,7 +1701,6 @@ make_persistent() {
 # something else drives them.
 ##############################################################################################################
 install_leds_service() {
-    echo_header
     if [ "$manage_leds" == "Yes" ]; then
         local service_file="/etc/systemd/system/led-manager.service"
         local led_script="$HOME/$venv_dir/scripts/led_control.py"
@@ -1746,12 +1731,12 @@ EOF
         else
             printf '%s\n' "$unit" | sudo tee "$service_file" > /dev/null
             sudo systemctl daemon-reload
-            sudo systemctl restart led-manager.service || { echo "Failed to start led-manager.service"; exit 1; }
+            sudo systemctl restart led-manager.service || stop "Failed to start led-manager.service"
             echo "led-manager.service file written and the service restarted."
         fi
         # Does nothing if the service is already enabled and running.
         if ! sudo systemctl enable --now led-manager.service; then
-            echo "Warning: failed to enable and start led-manager.service; the next run tries again."
+            warn "failed to enable and start led-manager.service; the next run tries again."
             return 1
         fi
         echo "led-manager.service is enabled and running."
@@ -1773,11 +1758,11 @@ remove_leds_service() {
     # Stopping a service that is not running succeeds. If the stop fails, keep the file, so that the next run
     # finds the service and tries again.
     if ! sudo systemctl stop led-manager.service; then
-        echo "Warning: failed to stop led-manager.service; leaving it for the next run to try again."
+        warn "failed to stop led-manager.service; leaving it for the next run to try again."
         return 1
     fi
     # A failed disable leaves only a link to the removed file, which systemd cannot start.
-    sudo systemctl disable led-manager.service || echo "Warning: failed to disable led-manager.service"
+    sudo systemctl disable led-manager.service || warn "failed to disable led-manager.service"
     sudo rm -f "$service_file"
     sudo systemctl daemon-reload
     echo "led-manager.service removed."
@@ -1803,7 +1788,7 @@ remove_leds_service() {
 ##############################################################################################################
 acquire_installer_lock() {
     if ! command -v flock >/dev/null 2>&1; then
-        echo "Warning: flock not available; proceeding without an installer lock."
+        warn "flock not available; proceeding without an installer lock."
         return 0
     fi
 
@@ -1820,7 +1805,6 @@ acquire_installer_lock() {
 # Reboot if required
 ##############################################################################################################
 reboot_if_required() {
-    echo_header
     # Check if reboots are disabled due to too many failures
     if [ -f "$HOME/.expidite/flags/reboot_disabled" ]; then
         echo "Automatic reboots are disabled due to repeated failures."
@@ -1842,7 +1826,7 @@ reboot_if_required() {
         fi
 
         echo "$reboot_count" > "$REBOOT_COUNT_FILE"
-        echo "$(date +%s)" > "$REBOOT_TIMESTAMP_FILE"
+        date +%s > "$REBOOT_TIMESTAMP_FILE"
         # These two files ARE the cyclical-reboot guard. `sudo reboot` syncs on a clean shutdown, but if this
         # boot instead ends in a power cut or a watchdog reset the counter is lost and the guard silently
         # forgets how many times it has already gone round - the one failure it exists to stop.
@@ -1854,7 +1838,7 @@ reboot_if_required() {
         "$BOOT_HISTORY_PYTHON" "$BOOT_HISTORY_SCRIPT" record-request \
             "rpi_installer requested reboot #$reboot_count"
         if ! sudo reboot; then
-            echo "Warning: reboot command failed."
+            warn "reboot command failed."
         fi
     else
         echo "No reboot required."
@@ -1866,60 +1850,49 @@ reboot_if_required() {
     fi
 }
 
-# Echo a header for clear separation of the rpi_installer output.
-# Use the supplied string if any, otherwise use the calling function name.
-echo_header() {
-    local header="${1:-${FUNCNAME[1]}}"
-    printf '#%.0s' {1..120}
-    echo
-    echo "# $header"
-    printf '#%.0s' {1..120}
-    echo
-}
-
 ##############################################################################################################
 #
 # Main script execution to configure a RPi device suitable for long-running RpiCore operations
 #
 ##############################################################################################################
 echo_header "Starting RPi installer.  (os_update=$os_update)"
-exit_if_run_as_root
+run_step exit_if_run_as_root
 # Before anything with side effects: exit_if_run_as_root comes first only because running as root would take
 # the lock under the wrong $HOME.
 acquire_installer_lock
-ensure_passwordless_sudo
-check_prerequisites
-cd "$HOME/.expidite" || { echo "Failed to change directory to $HOME/.expidite"; exit 1; }
-export_system_cfg # Before stagger_os_update, which needs venv_dir
-stagger_os_update
-wait_after_boot
-stop_expidite_service
-set_leds_start
-install_ssh_keys
-create_and_activate_venv # Sets os_update=yes if creating a new venv
+run_step ensure_passwordless_sudo
+run_step check_prerequisites "Check pre-requisites"
+cd "$HOME/.expidite" || stop "Failed to change directory to $HOME/.expidite"
+run_step export_system_cfg # Before stagger_os_update, which needs venv_dir
+run_step stagger_os_update
+run_step wait_after_boot
+run_step stop_expidite_service
+run_step set_leds_start
+run_step install_ssh_keys "Install SSH keys"
+run_step create_and_activate_venv # Sets os_update=yes if creating a new venv
 if [ "$os_update" == "yes" ]; then
-    install_os_packages
-    install_ufw
+    run_step install_os_packages "Install OS packages"
+    run_step install_ufw
 fi
-install_expidite
-install_user_code
+run_step install_expidite "Install expidite from GitHub"
+run_step install_user_code "Install user's code"
 # Immediately after the installs, so the verdict sits next to the install output in the log, and before
 # anything downstream (service starts, the reboot) acts on what was installed.
-verify_expidite_install
-set_log_storage_volatile
-create_mount
-install_boot_history_service
-enable_wait_for_ntp_sync_at_boot
-enable_i2c
-enable_bluetooth
-alias_bcli
-set_hostname
-wait_for_ntp_sync
-auto_start_if_requested
-make_persistent
-install_leds_service
-reboot_if_required
-set_leds_end
+run_step verify_expidite_install
+run_step set_log_storage_volatile
+run_step create_mount
+run_step install_boot_history_service
+run_step enable_wait_for_ntp_sync_at_boot
+run_step enable_i2c
+run_step enable_bluetooth
+run_step alias_bcli
+run_step set_hostname
+run_step wait_for_ntp_sync
+run_step auto_start_if_requested
+run_step make_persistent
+run_step install_leds_service
+run_step reboot_if_required
+run_step set_leds_end
 
 # Add a flag file in the .expidite directory to indicate that the installer has run
 # We use the timestamp on this flag to determine the last update time

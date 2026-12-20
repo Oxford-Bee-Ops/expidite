@@ -2,8 +2,6 @@
 ##########################################################################################
 # Script to test the wifi strength and associated network setup / performance
 ##########################################################################################
-device_type="rpi_sensor"
-mode="mode5"
 
 # Check if the parameter q has been passed in
 if [ "$1" == "q" ]; then
