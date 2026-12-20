@@ -108,7 +108,6 @@ file.
 | Plain `sudo reboot` | `shutdown`, followed by the next `boot`. |
 | Plain `sudo poweroff`, followed by a later power-on | The same as a plain reboot. The time off is boot `B`'s `boot_at` minus boot `A`'s `shutdown` time. |
 | `rpi_installer` reboot | `reboot_requested` with reason `rpi_installer requested reboot #<n>`, then `shutdown`. |
-| `zero_installer` reboot | `reboot_requested` with reason `zero_installer requested reboot #<n>`, then `shutdown`. |
 | BCLI reboot | `reboot_requested` with reason `service stop and reboot: Reboot requested via BCLI`, then `shutdown`. |
 | IoT Hub reboot | `reboot_requested` with reason `service stop and reboot: Reboot requested via IoT Hub`, then `shutdown`. |
 | Internal health recovery | `reboot_requested` with reason `managed reboot: <specific fault reason>`, then `shutdown`. |

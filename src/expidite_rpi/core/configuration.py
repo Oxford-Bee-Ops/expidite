@@ -87,7 +87,6 @@ class _PlatformFlags(NamedTuple):
     linux: bool = False
     rpi: bool = False
     rpi5: bool = False
-    pi_zero: bool = False
     windows: bool = False
     macos: bool = False
     azure: bool = False
@@ -103,7 +102,7 @@ def _detect_platform(platform_str: str, system: str, node: str) -> _PlatformFlag
         if "rpi" not in platform_str:
             return _PlatformFlags(linux=True)
         model = _get_pi_model()
-        return _PlatformFlags(linux=True, rpi=True, rpi5="Pi 5" in model, pi_zero="Zero" in model)
+        return _PlatformFlags(linux=True, rpi=True, rpi5="Pi 5" in model)
     if "Windows" in platform_str:
         return _PlatformFlags(windows=True)
     if system == "Darwin":
@@ -120,7 +119,6 @@ _platform = _detect_platform(platform.platform(), platform.system(), platform.no
 running_on_linux = _platform.linux
 running_on_rpi = _platform.rpi
 running_on_rpi5 = _platform.rpi5
-running_on_pi_zero = _platform.pi_zero
 running_on_windows = _platform.windows
 running_on_macos = _platform.macos
 running_on_azure = _platform.azure

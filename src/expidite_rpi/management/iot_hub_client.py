@@ -258,10 +258,7 @@ class IoTHubClient:
             time.sleep(2)
             logger.info("Run install script now")
             scripts_dir = Path.home() / root_cfg.system_cfg.venv_dir / "scripts"
-            if root_cfg.running_on_pi_zero:
-                script = scripts_dir / "zero_installer.sh"
-            else:
-                script = scripts_dir / "rpi_installer.sh"
+            script = scripts_dir / "rpi_installer.sh"
 
             logger.info(f"IoT Hub: Update software via {script}, with user {getpass.getuser()}")
             # The installer self-logs to syslog (tee -> logger, tag EXPIDITE), so we discard the inherited

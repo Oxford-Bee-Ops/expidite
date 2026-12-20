@@ -3,6 +3,8 @@
 ##############################################################################################################
 # RPI installer
 #
+# Installs on a Raspberry Pi. Supported models: Pi 4, Pi 5, Pi Zero 2 W.
+#
 # This script installs / updates Expidite's RpiCore code according to the ~/.expidite/system.cfg file.
 # This script is also called from crontab on reboot to restart RpiCore (if auto-start is enabled).
 # It is safe to re-run this script multiple times.
@@ -179,9 +181,12 @@ check_prerequisites() {
         echo "Error: SSH is not enabled. Please enable SSH."
         # This is not a fatal error, but we need to warn the user
     fi
-    # Check the OS is 64-bit
+    # Check the OS is 64-bit. A Pi Zero may run either a 32-bit or a 64-bit OS image.
     if [ "$(getconf LONG_BIT)" == "64" ] || [ "$(uname -m)" == "aarch64" ]; then
         echo "64-bit OS detected"
+    elif is_pi_zero; then
+        echo "32-bit OS detected (armv7/armhf)."
+        echo "Proceeding with install for Pi Zero profile."
     else
         echo "!!! 32-bit OS detected !!!"
         echo "RpiCore is not supported on 32-bit OS because key packages like Ultralytics require 64-bit."
@@ -224,6 +229,17 @@ check_prerequisites() {
     if [ -f "$HOME/.expidite/flags/reboot_required" ]; then
         rm "$HOME/.expidite/flags/reboot_required"
     fi
+}
+
+##############################################################################################################
+# Device detection, for the few steps that differ on a Raspberry Pi Zero or on a device with little RAM.
+##############################################################################################################
+# A Pi Zero's model, such as "Raspberry Pi Zero 2 W Rev 1.0", contains "Zero".
+is_pi_zero() { grep -qa "Zero" /proc/device-tree/model 2>/dev/null; }
+
+# Returns total memory in MB as an integer.
+get_total_mem_mb() {
+    awk '/MemTotal/ { print int($2/1024) }' /proc/meminfo
 }
 
 ##############################################################################################################
@@ -578,20 +594,59 @@ create_and_activate_venv() {
 ##############################################################################################################
 install_os_packages() {
     echo_header "Install OS packages"
+    apt_dpkg_opts=(
+        -o Dpkg::Options::="--force-confdef"
+        -o Dpkg::Options::="--force-confold"
+    )
     sudo apt-get update && sudo apt-get \
-        -o Dpkg::Options::="--force-confdef" \
-        -o Dpkg::Options::="--force-confold" \
+        "${apt_dpkg_opts[@]}" \
         upgrade -y || { echo "Failed to update package list"; }
-    sudo apt-get \
-        -o Dpkg::Options::="--force-confdef" \
-        -o Dpkg::Options::="--force-confold" \
-        install -y \
-        pip git libsystemd-dev ffmpeg python3-scipy libcamera-dev python3-picamera2 \
-        python3-smbus || { echo "Failed to install sensor packages"; }
+    if is_pi_zero; then
+        # A Pi Zero has its own package list, which has no rpi-connect-lite.
+        base_packages=(
+            pip
+            git
+            libsystemd-dev
+            ffmpeg
+            python3-smbus
+        )
+        science_packages=(
+            python3-scipy
+            python3-pandas
+            libopenblas0-pthread
+            libopenblas-dev
+            build-essential
+            gfortran
+            pkg-config
+            python3-dev
+        )
+        sudo apt-get "${apt_dpkg_opts[@]}" install -y "${base_packages[@]}" \
+            || { echo "Failed to install base packages"; }
+
+        echo "Installing science stack for pandas/scipy/opencv."
+        sudo apt-get install -y "${science_packages[@]}" || { echo "Failed to install science stack"; }
+    else
+        sudo apt-get \
+            "${apt_dpkg_opts[@]}" \
+            install -y \
+            pip git libsystemd-dev ffmpeg python3-scipy libcamera-dev python3-picamera2 \
+            python3-smbus || { echo "Failed to install sensor packages"; }
+    fi
     # If we install the lite version (no desktop), we need to install the full version of rpicam-apps
     # Otherwise we get ERROR: *** Unable to find an appropriate H.264 codec ***
     sudo apt-get purge -y rpicam-apps-lite || { echo "Failed to remove rpicam-apps-lite"; }
-    sudo apt-get install -y rpi-connect-lite rpicam-apps || { echo "Failed to install rpi connect and rpicam-apps"; }
+    if is_pi_zero; then
+        camera_python_packages=(
+            libcamera-dev
+            python3-picamera2
+            rpicam-apps
+        )
+        sudo apt-get install -y "${camera_python_packages[@]}" \
+            || { echo "Failed to install camera packages"; }
+    else
+        sudo apt-get install -y rpi-connect-lite rpicam-apps \
+            || { echo "Failed to install rpi connect and rpicam-apps"; }
+    fi
     sudo apt-get autoremove -y || { echo "Failed to remove unnecessary packages"; }
     # apt-get keeps every download; so cleanup old versions.
     sudo apt-get clean || { echo "Failed to clean apt cache"; }
@@ -1012,7 +1067,8 @@ install_user_code_from_git_clone() {
 ##############################################################################################################
 # Make log storage volatile to reduce SD card writes
 # This is configurable via system.cfg
-# Logs then get written to /run/log/journal which is a tmpfs and managed to a maximum size of 50M
+# Logs then get written to /run/log/journal which is a tmpfs and managed to a maximum size of 50M (less on
+# devices with under 1.5GB of RAM)
 ##############################################################################################################
 set_log_storage_volatile() {
     echo_header
@@ -1028,8 +1084,15 @@ set_log_storage_volatile() {
         sudo sed -i 's/Storage=.*/Storage='$journal_mode'/' /etc/systemd/journald.conf
         changes_made=1
     fi
-    # Set #SystemMaxUse= to 50M
-    journal_size="50M"
+    # Keep journald smaller on low-memory devices.
+    total_mem_mb=$(get_total_mem_mb)
+    if [ "$total_mem_mb" -le 700 ]; then
+        journal_size="20M"
+    elif [ "$total_mem_mb" -le 1500 ]; then
+        journal_size="30M"
+    else
+        journal_size="50M"
+    fi
     if ! grep -q "SystemMaxUse=$journal_size" "/etc/systemd/journald.conf"; then
         echo "SystemMaxUse=$journal_size not set in /etc/systemd/journald.conf; setting it."
         sudo sed -i 's/#SystemMaxUse=.*/SystemMaxUse='$journal_size'/' /etc/systemd/journald.conf
@@ -1089,9 +1152,15 @@ create_mount() {
         echo "Root filesystem is on SSD ($root_dev); no further action reqd."
     else
         echo "Running on SD card. Mount the RAM disk."
-        # All devices have a minimum RAM of 4GB, so /dev/shm/ defaults to 2GB
-        # We reduce this to 500M and assign 1.5GB to /expidite
-        mount_size="1200M"
+        total_mem_mb=$(get_total_mem_mb)
+        if [ "$total_mem_mb" -le 700 ]; then
+            mount_size="128M"
+        elif [ "$total_mem_mb" -le 1500 ]; then
+            mount_size="256M"
+        else
+            mount_size="1200M"
+        fi
+        echo "Detected RAM: ${total_mem_mb}MB. Using tmpfs size $mount_size."
         if grep -Eqs "$mountpoint.*$mount_size" /etc/fstab; then
             echo "The mount point already exists in fstab with the correct size."
         else

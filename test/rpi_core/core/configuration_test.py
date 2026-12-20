@@ -65,16 +65,16 @@ class Test_platform_detection:
             root_cfg._detect_platform("Java-11-openjdk", "Java", "somewhere")
 
     @pytest.mark.parametrize(
-        ("model", "expected_rpi5", "expected_pi_zero"),
+        ("model", "expected_rpi5"),
         [
-            ("Raspberry Pi 5 Model B Rev 1.0", True, False),
-            ("Raspberry Pi Zero 2 W Rev 1.0", False, True),
-            ("Raspberry Pi 4 Model B Rev 1.5", False, False),
+            ("Raspberry Pi 5 Model B Rev 1.0", True),
+            ("Raspberry Pi Zero 2 W Rev 1.0", False),
+            ("Raspberry Pi 4 Model B Rev 1.5", False),
         ],
     )
     @pytest.mark.unittest
     def test_pi_model_detection(
-        self, model: str, expected_rpi5: bool, expected_pi_zero: bool, monkeypatch: pytest.MonkeyPatch
+        self, model: str, expected_rpi5: bool, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         logger.info("Run test_pi_model_detection test")
         # /proc/device-tree/model only exists on a Pi, so stub out the read.
@@ -82,7 +82,6 @@ class Test_platform_detection:
         flags = root_cfg._detect_platform(*self.RPI)
         assert (flags.linux, flags.rpi) == (True, True)
         assert flags.rpi5 is expected_rpi5
-        assert flags.pi_zero is expected_pi_zero
 
     @pytest.mark.unittest
     def test_development_platforms_get_a_working_directory(self) -> None:

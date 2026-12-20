@@ -63,7 +63,7 @@ Set `manage_leds="Yes"` in `system.cfg` to enable `led-manager.service`. The ser
 
 ### During installation
 
-Both installers write the same patterns. The LEDs display them while `led-manager.service` is running. [Raspberry Pi installer](rpi_installer.sh) · [Pi Zero installer](zero_installer.sh)
+The installer writes these patterns. The LEDs display them while `led-manager.service` is running. [Raspberry Pi installer](rpi_installer.sh)
 
 | When | Red-only hardware | Red + green hardware | `LED_STATUS` (both) |
 | --- | --- | --- | --- |
