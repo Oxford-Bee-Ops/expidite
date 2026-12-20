@@ -11,28 +11,10 @@
 # - system.cfg file must exist in the ~/.expidite directory
 # - keys.env file must exist in the ~/.expidite directory
 # - SSH enabled on the RPi
-# - SSH keys for the user's code repository must exist in the ~/.expidite directory
-#   if using a private repository
+# - SSH keys for the user's code repository must exist in the ~/.expidite directory if using a private
+#   repository.
 #
-# This script will:
-# - exit_if_run_as_root
-# - ensure_passwordless_sudo
-# - wait_after_boot by sleeping 10 seconds on the @reboot run, so the network can come up
-# - stop_expidite_service
-# - install_ssh_keys for accessing the user's code repository
-# - create_and_activate_venv
-# - install_os_packages required for RpiCore
-# - install_expidite
-# - install_user_code
-# - install_ufw and configure the firewall rules
-# - set_log_storage_volatile so that logs are stored in RAM and don't wear out the SD card
-# - create_mount which is a RAM disk for the use by RpiCore
-# - enable_i2c
-# - enable_bluetooth or disable it, according to system.cfg
-# - alias_bcli so that you can run 'bcli' at any prompt
-# - wait_for_ntp_sync to ensure we have an accurate system clock before starting RpiCore
-# - auto_start_if_requested to start RpiCore & DeviceManager automatically if requested in system.cfg
-# - make_persistent by adding this script to crontab to run on reboot
+# See the "Main script" section at the end of this file for an overview of what it does.
 #
 # Called with an os_update argument (the weekly cron entry) it also updates the OS packages. Called with a
 # reboot argument (the @reboot cron entry) it waits 10 seconds for the network first. A manual run passes no
@@ -48,17 +30,6 @@
 #   stopped sending watchdog to systemd, process killed, etc). DeviceHealth checks the NRestarts value on
 #   startup. And we reset the value here and in BCLI when stopping the service or during a normal restart.
 ##############################################################################################################
-os_update="no"
-boot_run="no"
-if [ "$1" == "os_update" ]; then
-    os_update="yes"
-elif [ "$1" == "reboot" ]; then
-    boot_run="yes"
-fi
-
-SERVICE_USER="bee-ops"
-# Resolve this script path for self-referential cron persistence.
-INSTALLER_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
 
 ##############################################################################################################
 # Mirror all output to syslog as well as stdout.
@@ -70,6 +41,16 @@ INSTALLER_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
 if command -v logger >/dev/null 2>&1; then
     exec > >(tee >(/usr/bin/logger -t EXPIDITE)) 2>&1
 fi
+
+os_update="no"
+boot_run="no"
+if [ "$1" == "os_update" ]; then
+    os_update="yes"
+elif [ "$1" == "reboot" ]; then
+    boot_run="yes"
+fi
+
+SERVICE_USER="bee-ops"
 
 ##############################################################################################################
 # Refuse to run as root / under sudo.
@@ -132,6 +113,28 @@ stop_expidite_service() {
 }
 
 ##############################################################################################################
+# OS updates occur on a cron job which could lead to all devices being updated at the same time. To avoid
+# overloading the network, we stagger updates by a random amount between 0 and 20 minutes.
+#
+# This must run before stop_expidite_service so that RpiCore keeps collecting data while we sleep, and after
+# export_system_cfg, which sets venv_dir.
+#
+# A new install does not sleep: someone is usually waiting for it. A new install is one with no venv yet, the
+# same test create_and_activate_venv uses to set new_install, which it does only after this has run. That
+# covers a new install run with the os_update argument; one run without it has os_update="no" here anyway.
+##############################################################################################################
+stagger_os_update() {
+    echo_header
+    if [ -z "$venv_dir" ] || [ ! -d "$HOME/$venv_dir" ]; then
+        echo "New install; not staggering."
+    elif [ "$os_update" == "yes" ]; then
+        sleep_time=$((RANDOM % 1200))
+        echo "Sleeping for $sleep_time seconds to stagger updates."
+        sleep $sleep_time
+    fi
+}
+
+##############################################################################################################
 # On the @reboot cron run only, sleep for 10 seconds to give the network time to come up before the git and
 # pip steps. expidite.service is ordered After=network-online.target, but that ordering does not cover this
 # script: cron starts it without waiting for the network, and with no network the expidite and user code
@@ -170,6 +173,7 @@ check_prerequisites() {
         echo "Error: sudo is not installed or not available"
         exit 1
     fi
+
     # Check ssh is enabled
     if ! systemctl is-active --quiet ssh; then
         echo "Error: SSH is not enabled. Please enable SSH."
@@ -218,7 +222,6 @@ check_prerequisites() {
     if [ -f "$HOME/.expidite/flags/reboot_required" ]; then
         rm "$HOME/.expidite/flags/reboot_required"
     fi
-
 }
 
 ##############################################################################################################
@@ -461,7 +464,6 @@ export_system_cfg() {
     if [ -z "$expidite_git_branch" ]; then
         expidite_git_branch="main"
     fi
-
 }
 
 # Returns total memory in MB as an integer.
@@ -712,7 +714,8 @@ install_expidite() {
     if [[ "$EXP_REMOTE_HASH" != "$EXP_LOCAL_HASH" || "$new_install" == "yes" ]]; then
         echo "Detected new commit $EXP_REMOTE_HASH on branch $expidite_git_branch."
         exp_install_success="false"
-        if pip_install "${PIP_HEAL_ARGS[@]}"                 "git+https://github.com/oxford-bee-ops/expidite.git@$expidite_git_branch"; then
+        if pip_install "${PIP_HEAL_ARGS[@]}" \
+                "git+https://github.com/oxford-bee-ops/expidite.git@$expidite_git_branch"; then
             exp_install_success="true"
         else
             echo "Failed to install Expidite"
@@ -861,7 +864,7 @@ install_user_code() {
 ##############################################################################################################
 install_user_code_from_package() {
     project_name=$(get_pip_package_name "$my_git_repo_url")
-    current_version=$(pip show "$project_name" | grep Version)
+    current_version=$(pip show "$project_name" 2>/dev/null | grep Version)
 
     save_expidite_version
     # github_installer.py pips the wheel in-process, so it needs the same flush that pip_install performs.
@@ -869,7 +872,7 @@ install_user_code_from_package() {
     sync
     restore_expidite_if_overridden
 
-    updated_version=$(pip show "$project_name" | grep Version)
+    updated_version=$(pip show "$project_name" 2>/dev/null | grep Version)
 
     if [[ "$current_version" != "$updated_version" ]]; then
         echo "User's code installation succeeded. Reboot required."
@@ -938,14 +941,18 @@ install_user_code_from_git_clone() {
     # [Re-]install the latest version of the user's code in the virtual environment
     # Extract the project name from the URL
     project_name=$(get_pip_package_name "$my_git_repo_url")
-    current_version=$(pip show "$project_name" | grep Version)
+    current_version=$(pip show "$project_name" 2>/dev/null | grep Version)
 
-    # If the current version is blank, remove any existing HASH_FILE which might be left over
-    # from a previous installation
     HASH_FILE="$HOME/.expidite/flags/user-repo-last-hash"
-    if [ -z "$current_version" ]; then
+
+    # On a fresh install, clear any stale hash. If version lookup fails for an existing install,
+    # keep the hash so we don't force reinstall/reboot loops.
+    if [ "$new_install" == "yes" ] && [ -z "$current_version" ]; then
         rm -f "$HASH_FILE"
-        echo "New install flag: $new_install"
+        echo "Fresh install detected; cleared cached user repo hash."
+    elif [ -z "$current_version" ]; then
+        echo "Warning: Could not determine installed version for '$project_name' via pip show."
+        echo "Proceeding with hash-based change detection using cached hash file."
     else
         echo "Current version: $current_version"
     fi
@@ -1023,7 +1030,7 @@ install_user_code_from_git_clone() {
 
     # Re-resolve package name after install (may not have been installed before).
     project_name=$(get_pip_package_name "$my_git_repo_url")
-    updated_version=$(pip show "$project_name" | grep Version)
+    updated_version=$(pip show "$project_name" 2>/dev/null | grep Version)
     echo "User's code installation attempt completed. Current version: $updated_version"
 
     # We store the updated_version in the flags directory for later use in logging
@@ -1157,7 +1164,6 @@ create_mount() {
 
         configure_swap
     fi
-
 }
 
 ##############################################################################################################
@@ -1244,13 +1250,12 @@ EOF
 enable_i2c() {
     echo_header
     if [ "$enable_i2c" == "Yes" ]; then
-        # We want to avoid setting this every time the script runs, because we've seen issues
-        # with corruption of /boot/firmware/config.txt which may be cause by this change
-        # and a potential race condition. Therefore check if it is already enabled first....
-        if grep -E '^\s*dtparam=i2c_arm=on' /boot/firmware/config.txt >/dev/null; then
-            echo "I2C interface is already enabled (dtparam in /boot/firmware/config.txt)."
+        # Only run do_i2c when I2C is off, because we've seen /boot/firmware/config.txt corrupted, possibly by
+        # this edit racing something else. get_i2c only reads config.txt, from wherever this OS keeps it, and
+        # prints 0 when I2C is on. The lsmod check skips even that once i2c-dev is loaded.
+        if lsmod | grep -q "^i2c_dev" || [ "$(sudo raspi-config nonint get_i2c)" == "0" ]; then
+            echo "I2C interface is already enabled."
         else
-            # We do need to enable it
             sudo raspi-config nonint do_i2c 0
             echo "I2C interface enabled."
         fi
@@ -1413,6 +1418,7 @@ StartLimitBurst=5
 User=$SERVICE_USER
 WorkingDirectory=$SERVICE_HOME/.expidite
 Environment="HOME=$SERVICE_HOME"
+Environment="OMP_WAIT_POLICY=PASSIVE"
 ExecStart=$PYTHON_BIN -m $my_start_script
 # Watchdog: systemd kills and restarts if the process doesn't notify within this time.
 WatchdogSec=60s
@@ -1649,18 +1655,21 @@ auto_start_if_requested() {
 make_persistent() {
     echo_header
     if [ "$auto_start" == "Yes" ]; then
-        # The script self-logs to syslog (see the logging redirect near the top), so the cron entries do not
-        # need to pipe through `logger`.
-        rpi_installer_cmd="/bin/bash $INSTALLER_PATH"
-        rpi_cmd_os_update="/bin/bash $INSTALLER_PATH os_update"
+        # Run the copy that pip installs in the venv, not this file: on a new device this file is the copy put
+        # there by hand, which never gets updated.
+        local installer
+        installer="$HOME/$venv_dir/scripts/$(basename "${BASH_SOURCE[0]}")"
+        if [ ! -f "$installer" ]; then
+            echo "Error: $installer not found; leaving crontab unchanged."
+            return 1
+        fi
 
-        # Delete and re-add any lines containing installer script names from crontab
-        crontab -l | grep -v "installer.sh" | crontab -
-
-        # Add the script to crontab to run on reboot
+        # Delete and re-add the lines for either installer. The script self-logs to syslog (see the logging
+        # redirect near the top), so the cron entries do not need to pipe through `logger`.
+        crontab -l | grep -vE "(rpi|zero)_installer\.sh" | crontab -
         echo "Script added to crontab to run on reboot and at 2am Monday morning."
-        (crontab -l 2>/dev/null; echo "@reboot $rpi_installer_cmd reboot") | crontab -
-        (crontab -l 2>/dev/null; echo "0 2 * * 1 $rpi_cmd_os_update") | crontab -
+        (crontab -l 2>/dev/null; echo "@reboot /bin/bash $installer reboot") | crontab -
+        (crontab -l 2>/dev/null; echo "0 2 * * 1 /bin/bash $installer os_update") | crontab -
     fi
 }
 
@@ -1853,11 +1862,12 @@ exit_if_run_as_root
 # the lock under the wrong $HOME.
 acquire_installer_lock
 ensure_passwordless_sudo
-wait_after_boot
-stop_expidite_service
 check_prerequisites
 cd "$HOME/.expidite" || { echo "Failed to change directory to $HOME/.expidite"; exit 1; }
-export_system_cfg
+export_system_cfg # Before stagger_os_update, which needs venv_dir
+stagger_os_update
+wait_after_boot
+stop_expidite_service
 set_leds_start
 install_ssh_keys
 create_and_activate_venv # Sets os_update=yes if creating a new venv

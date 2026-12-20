@@ -11,29 +11,10 @@
 # - system.cfg file must exist in the ~/.expidite directory
 # - keys.env file must exist in the ~/.expidite directory
 # - SSH enabled on the RPi
-# - SSH keys for the user's code repository must exist in the ~/.expidite directory
-#   if using a private repository
+# - SSH keys for the user's code repository must exist in the ~/.expidite directory if using a private
+#   repository.
 #
-# This script will:
-# - exit_if_run_as_root
-# - ensure_passwordless_sudo
-# - stagger_os_update by sleeping 0-20 minutes on the weekly os_update run, while RpiCore is still running
-# - wait_after_boot by sleeping 10 seconds on the @reboot run, so the network can come up
-# - stop_expidite_service
-# - install_ssh_keys for accessing the user's code repository
-# - create_and_activate_venv
-# - install_os_packages required for RpiCore
-# - install_expidite
-# - install_user_code
-# - install_ufw and configure the firewall rules
-# - set_log_storage_volatile so that logs are stored in RAM and don't wear out the SD card
-# - create_mount which is a RAM disk for the use by RpiCore
-# - enable_i2c
-# - enable_bluetooth or disable it, according to system.cfg
-# - alias_bcli so that you can run 'bcli' at any prompt
-# - wait_for_ntp_sync to ensure we have an accurate system clock before starting RpiCore
-# - auto_start_if_requested to start RpiCore & DeviceManager automatically if requested in system.cfg
-# - make_persistent by adding this script to crontab to run on reboot
+# See the "Main script" section at the end of this file for an overview of what it does.
 #
 # Called with an os_update argument (the weekly cron entry) it also updates the OS packages. Called with a
 # reboot argument (the @reboot cron entry) it waits 10 seconds for the network first. A manual run passes no
@@ -52,7 +33,7 @@
 
 ##############################################################################################################
 # Mirror all output to syslog as well as stdout.
-
+#
 # `tee` duplicates the combined stdout/stderr to the original stream (terminal or caller) and to `logger`,
 # which writes to syslog under the EXPIDITE tag. We skip the redirect when `logger` is unavailable (e.g. on a
 # dev workstation).
@@ -1226,17 +1207,12 @@ EOF
 enable_i2c() {
     echo_header
     if [ "$enable_i2c" == "Yes" ]; then
-        # We want to avoid setting this every time the script runs, because we've seen issues
-        # with corruption of /boot/firmware/config.txt which may be cause by this change
-        # and a potential race condition. Therefore check if it is already enabled first....
-        # Check if i2c-dev module is loaded
-        if lsmod | grep -q "^i2c_dev"; then
-            echo "I2C interface is already enabled (i2c-dev module loaded)."
-        # Or check if dtparam is set in /boot/config.txt
-        elif grep -E '^\s*dtparam=i2c_arm=on' /boot/config.txt >/dev/null; then
-            echo "I2C interface is already enabled (dtparam in /boot/config.txt)."
+        # Only run do_i2c when I2C is off, because we've seen /boot/firmware/config.txt corrupted, possibly by
+        # this edit racing something else. get_i2c only reads config.txt, from wherever this OS keeps it, and
+        # prints 0 when I2C is on. The lsmod check skips even that once i2c-dev is loaded.
+        if lsmod | grep -q "^i2c_dev" || [ "$(sudo raspi-config nonint get_i2c)" == "0" ]; then
+            echo "I2C interface is already enabled."
         else
-            # We do need to enable it
             sudo raspi-config nonint do_i2c 0
             echo "I2C interface enabled."
         fi
@@ -1636,18 +1612,21 @@ auto_start_if_requested() {
 make_persistent() {
     echo_header
     if [ "$auto_start" == "Yes" ]; then
-        # The script self-logs to syslog (see the logging redirect near the top), so the cron entries do not
-        # need to pipe through `logger`.
-        rpi_installer_cmd="/bin/bash $HOME/$venv_dir/scripts/rpi_installer.sh"
-        rpi_cmd_os_update="/bin/bash $HOME/$venv_dir/scripts/rpi_installer.sh os_update"
+        # Run the copy that pip installs in the venv, not this file: on a new device this file is the copy put
+        # there by hand, which never gets updated.
+        local installer
+        installer="$HOME/$venv_dir/scripts/$(basename "${BASH_SOURCE[0]}")"
+        if [ ! -f "$installer" ]; then
+            echo "Error: $installer not found; leaving crontab unchanged."
+            return 1
+        fi
 
-        # Delete and re-add any lines containing "rpi_installer" from crontab
-        crontab -l | grep -v "rpi_installer" | crontab -
-
-        # Add the script to crontab to run on reboot
+        # Delete and re-add the lines for either installer. The script self-logs to syslog (see the logging
+        # redirect near the top), so the cron entries do not need to pipe through `logger`.
+        crontab -l | grep -vE "(rpi|zero)_installer\.sh" | crontab -
         echo "Script added to crontab to run on reboot and at 2am Monday morning."
-        (crontab -l 2>/dev/null; echo "@reboot $rpi_installer_cmd reboot") | crontab -
-        (crontab -l 2>/dev/null; echo "0 2 * * 1 $rpi_cmd_os_update") | crontab -
+        (crontab -l 2>/dev/null; echo "@reboot /bin/bash $installer reboot") | crontab -
+        (crontab -l 2>/dev/null; echo "0 2 * * 1 /bin/bash $installer os_update") | crontab -
     fi
 }
 
@@ -1817,6 +1796,7 @@ reboot_if_required() {
         fi
     fi
 }
+
 # Echo a header for clear separation of the rpi_installer output.
 # Use the supplied string if any, otherwise use the calling function name.
 echo_header() {
