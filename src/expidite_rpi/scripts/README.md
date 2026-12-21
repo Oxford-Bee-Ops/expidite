@@ -20,8 +20,10 @@ Code Deployment → System Configuration → Service Management → Persistence
 ```
 
 #### Core Pipeline Functions:
-- `check_prerequisites()`: Validates system state and prevents reboot loops
+- `check_prerequisites()`: Validates system state
+- `check_reboot_loop()`: Turns automatic reboots off if the installer keeps rebooting the device
 - `export_system_cfg()`: Loads and exports configuration variables
+- `delay_start()`: Waits for the network on the boot run, and staggers the weekly OS update across the fleet
 - `create_and_activate_venv()`: Manages Python virtual environment lifecycle
 - `install_os_packages()`: Handles system-level package management via apt
 - `install_expidite()`: Deploys the core Expidite framework from GitHub

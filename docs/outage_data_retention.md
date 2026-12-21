@@ -263,7 +263,7 @@ blocks; the flag files are shared via the filesystem, so the mechanism works cro
   escalates to SIGKILL itself after `TimeoutStopSec`); the explicit SIGKILL remains only as a fallback
   if the stop fails outright.
 - If an installer run ends in a reboot (`reboot_required` flag set and reboots not disabled by the
-  cyclical-reboot guard), `auto_start_if_requested()` installs and enables the services but does not
+  reboot-loop guard), `auto_start_if_requested()` installs and enables the services but does not
   start them - they would only be torn down again seconds later. They start on the post-reboot boot.
   The skip condition deliberately mirrors `reboot_if_required()` exactly, so a device with reboots
   disabled still gets its services started.

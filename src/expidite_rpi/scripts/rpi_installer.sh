@@ -144,41 +144,37 @@ stop_expidite_service() {
 }
 
 ##############################################################################################################
-# OS updates occur on a cron job which could lead to all devices being updated at the same time. To avoid
-# overloading the network, we stagger updates by a random amount between 0 and 20 minutes.
+# Wait before starting work, on the two cron runs that need to. This must run before stop_expidite_service,
+# so that RpiCore keeps collecting data while we wait, and after export_system_cfg, which sets venv_dir.
 #
-# This must run before stop_expidite_service so that RpiCore keeps collecting data while we sleep, and after
-# export_system_cfg, which sets venv_dir.
+# - The @reboot run waits 10 seconds to give the network time to come up before the git and pip steps.
+#   expidite.service is ordered After=network-online.target, but that ordering does not cover this script:
+#   cron starts it without waiting for the network, and with no network the expidite and user code installs
+#   fail and are not retried until the next run. 10 seconds makes a working network more likely but does not
+#   guarantee it.
+# - The weekly os_update run waits a random 0-20 minutes, so that the whole fleet does not update at once and
+#   overload the network. A new install does not wait: someone is usually waiting for it. A new install is
+#   one with no venv yet, the same test create_and_activate_venv uses to set new_install, which it does only
+#   after this has run.
 #
-# A new install does not sleep: someone is usually waiting for it. A new install is one with no venv yet, the
-# same test create_and_activate_venv uses to set new_install, which it does only after this has run. That
-# covers a new install run with the os_update argument; one run without it has os_update="no" here anyway.
+# Manual and IoT Hub runs happen long after boot, and one at a time, so they do not wait.
 ##############################################################################################################
-stagger_os_update() {
-    if [ -z "$venv_dir" ] || [ ! -d "$HOME/$venv_dir" ]; then
-        echo "New install; not staggering."
-    elif [ "$os_update" == "yes" ]; then
-        sleep_time=$((RANDOM % 1200))
-        echo "Sleeping for $sleep_time seconds to stagger updates."
-        sleep $sleep_time
-    fi
-}
-
-##############################################################################################################
-# On the @reboot cron run only, sleep for 10 seconds to give the network time to come up before the git and
-# pip steps. expidite.service is ordered After=network-online.target, but that ordering does not cover this
-# script: cron starts it without waiting for the network, and with no network the expidite and user code
-# installs fail and are not retried until the next run. 10 seconds makes a working network more likely but
-# does not guarantee it. Manual, IoT Hub and weekly runs happen long after boot, so they skip the wait.
-#
-# This runs before stop_expidite_service so that RpiCore keeps collecting data while we sleep.
-##############################################################################################################
-wait_after_boot() {
+delay_start() {
+    local delay
     if [ "$boot_run" == "yes" ]; then
-        sleep 10
+        delay=10
+        echo "Boot run; waiting $delay seconds for the network to come up."
+    elif [ "$os_update" != "yes" ]; then
+        echo "Not a cron run; no wait needed."
+        return
+    elif [ -z "$venv_dir" ] || [ ! -d "$HOME/$venv_dir" ]; then
+        echo "New install; not staggering the OS update."
+        return
     else
-        echo "Not a boot run; no wait needed."
+        delay=$((RANDOM % 1200))
+        echo "Waiting $delay seconds to stagger OS updates across the fleet."
     fi
+    sleep "$delay"
 }
 
 ##############################################################################################################
@@ -208,38 +204,6 @@ check_prerequisites() {
 
     # Ensure the flags directory exists
     mkdir -p "$HOME/.expidite/flags"
-
-    # Check for repeated reboot failures to prevent cyclical reboots
-    REBOOT_COUNT_FILE="$HOME/.expidite/flags/reboot_count"
-    REBOOT_TIMESTAMP_FILE="$HOME/.expidite/flags/last_reboot_time"
-    current_time=$(date +%s)
-
-    if [ -f "$REBOOT_COUNT_FILE" ]; then
-        reboot_count=$(<"$REBOOT_COUNT_FILE")
-        last_reboot_time=$(cat "$REBOOT_TIMESTAMP_FILE" 2>/dev/null || echo "0")
-        time_since_reboot=$((current_time - last_reboot_time))
-
-        # If we've rebooted more than 3 times in the last hour, stop rebooting
-        if [ "$reboot_count" -gt 3 ] && [ "$time_since_reboot" -lt 3600 ]; then
-            echo "WARNING: Too many reboots detected ($reboot_count in last hour). Disabling automatic reboots."
-            rm -f "$HOME/.expidite/flags/reboot_required"
-            echo "REBOOT_DISABLED" > "$HOME/.expidite/flags/reboot_disabled"
-            # This flag is the last line of defence against a reboot loop, and the loop it stops is exactly
-            # what denies it a clean shutdown to flush on. Losing it means the loop simply resumes.
-            sync
-            return
-        elif [ "$time_since_reboot" -gt 3600 ]; then
-            # Reset counter after 1 hour
-            echo "0" > "$REBOOT_COUNT_FILE"
-        fi
-    else
-        echo "0" > "$REBOOT_COUNT_FILE"
-    fi
-
-    # Delete the reboot_required flag if it exists (normal startup)
-    if [ -f "$HOME/.expidite/flags/reboot_required" ]; then
-        rm "$HOME/.expidite/flags/reboot_required"
-    fi
 }
 
 ##############################################################################################################
@@ -772,7 +736,7 @@ install_expidite() {
     heal_broken_install
 
     # A failed install flags no reboot: rebooting cannot fix a failed download, and doing so on every run is
-    # exactly the cyclical reboot we are trying to prevent.
+    # exactly the reboot loop we are trying to prevent.
     if install_if_changed "expidite ($expidite_git_branch)" "$EXP_REMOTE_HASH" \
             "git+$repo_url@$expidite_git_branch" "$hash_file"; then
         updated_version=$(pip show expidite | grep Version)
@@ -792,7 +756,7 @@ install_expidite() {
             #
             # This cannot loop. The reboot is flagged only after a *successful* reinstall, and a successful
             # reinstall means the next run's precondition check passes, so it does not heal and does not flag
-            # another reboot. Exactly one reboot, with the cyclical-reboot guard still underneath it as a
+            # another reboot. Exactly one reboot, with the reboot-loop guard still underneath it as a
             # backstop.
             echo "Expidite was repaired at the same version ($updated_version). Reboot required."
             flag_reboot_required
@@ -1487,22 +1451,6 @@ verify_expidite_install() {
     return 1
 }
 
-# True (exit 0) when a reboot has been flagged and automatic reboots have not been disabled by the
-# cyclical-reboot guard. This is the single reboot-gating predicate: reboot_if_required uses it too, so
-# auto_start_if_requested's skip-start decision can never disagree with the actual reboot decision.
-#
-# A failed install verification also suppresses the reboot. Rebooting does not repair a broken install, and
-# rebooting into one is precisely what turns a single bad install into the cyclical reboot we are trying to
-# prevent: the device comes up, the service cannot start, the installer runs again from @reboot cron, and
-# round it goes. A device left up with a broken package is diagnosable; one in a reboot loop is not. That
-# deliberately also suppresses any reboot owed to an OS package update in the same run - a pending OS reboot
-# is a lesser problem than an unbreakable reboot loop, and it will be taken on the next clean install.
-reboot_is_pending() {
-    [ -f "$HOME/.expidite/flags/reboot_required" ] \
-        && [ ! -f "$HOME/.expidite/flags/reboot_disabled" ] \
-        && [ ! -f "$HOME/.expidite/flags/install_verification_failed" ]
-}
-
 ##############################################################################################################
 # Autostart if requested in system.cfg
 #
@@ -1678,51 +1626,101 @@ acquire_installer_lock() {
 }
 
 ##############################################################################################################
-# Reboot if required
+# Reboot-loop guard.
+#
+# The installer reboots the device when an install or OS update needs it, and the @reboot crontab entry runs
+# the installer again after every boot. If something made every run ask for a reboot, the device would reboot
+# forever. So the installer counts the reboots it makes in a row, each less than an hour after the one before.
+# A run that needs no reboot ends the count. At MAX_QUICK_REBOOTS, check_reboot_loop turns automatic reboots
+# off until someone deletes REBOOTS_DISABLED_FLAG.
 ##############################################################################################################
+REBOOT_COUNT_FILE="$HOME/.expidite/flags/reboot_count"
+LAST_REBOOT_TIME_FILE="$HOME/.expidite/flags/last_reboot_time"
+REBOOTS_DISABLED_FLAG="$HOME/.expidite/flags/reboot_disabled"
+MAX_QUICK_REBOOTS=4
+
+# Print how many reboots in a row the installer has made, each less than an hour after the one before. A
+# missing or unreadable file counts as none.
+quick_reboot_count() {
+    local count last_time
+    count=$(cat "$REBOOT_COUNT_FILE" 2>/dev/null)
+    last_time=$(cat "$LAST_REBOOT_TIME_FILE" 2>/dev/null)
+    [[ $count =~ ^[0-9]+$ ]] || count=0
+    [[ $last_time =~ ^[0-9]+$ ]] || last_time=0
+    if [ $(($(date +%s) - last_time)) -ge 3600 ]; then
+        count=0
+    fi
+    echo "$count"
+}
+
+# Run at the start of every run, before anything can flag a reboot.
+check_reboot_loop() {
+    local count
+    # Each run decides afresh whether it needs a reboot.
+    rm -f "$HOME/.expidite/flags/reboot_required"
+
+    if [ -f "$REBOOTS_DISABLED_FLAG" ]; then
+        echo "Automatic reboots are already disabled."
+        return
+    fi
+    count=$(quick_reboot_count)
+    if [ "$count" -ge "$MAX_QUICK_REBOOTS" ]; then
+        warn "the installer has rebooted this device $count times in a row, each less than an hour" \
+            "after the one before. Disabling automatic reboots."
+        echo "REBOOT_DISABLED" > "$REBOOTS_DISABLED_FLAG"
+        # This flag is the last line of defence against a reboot loop, and the loop it stops is exactly what
+        # denies it a clean shutdown to flush on. Losing it means the loop simply resumes.
+        sync
+    else
+        echo "Reboots in a row so far: $count of at most $MAX_QUICK_REBOOTS."
+    fi
+}
+
+# True (exit 0) when a reboot has been flagged and automatic reboots have not been disabled by the
+# reboot-loop guard. This is the single reboot-gating predicate: reboot_if_required uses it too, so
+# auto_start_if_requested's skip-start decision can never disagree with the actual reboot decision.
+#
+# A failed install verification also suppresses the reboot. Rebooting does not repair a broken install, and
+# rebooting into one is precisely what turns a single bad install into the reboot loop we are trying to
+# prevent: the device comes up, the service cannot start, the installer runs again from @reboot cron, and
+# round it goes. A device left up with a broken package is diagnosable; one in a reboot loop is not. That
+# deliberately also suppresses any reboot owed to an OS package update in the same run - a pending OS reboot
+# is a lesser problem than an unbreakable reboot loop, and it will be taken on the next clean install.
+reboot_is_pending() {
+    [ -f "$HOME/.expidite/flags/reboot_required" ] \
+        && [ ! -f "$REBOOTS_DISABLED_FLAG" ] \
+        && [ ! -f "$HOME/.expidite/flags/install_verification_failed" ]
+}
+
+# Run at the end of every run.
 reboot_if_required() {
-    # Check if reboots are disabled due to too many failures
-    if [ -f "$HOME/.expidite/flags/reboot_disabled" ]; then
-        echo "Automatic reboots are disabled due to repeated failures."
-        echo "Manual intervention required. Check logs and run 'rm $HOME/.expidite/flags/reboot_disabled' to re-enable."
+    local count
+    if [ -f "$REBOOTS_DISABLED_FLAG" ]; then
+        echo "Automatic reboots are disabled after repeated reboots. Check the logs, then run"
+        echo "    rm $REBOOTS_DISABLED_FLAG"
+        echo "to enable them again."
+        return
+    fi
+    if ! reboot_is_pending; then
+        echo "No reboot required."
+        # This run needed no reboot, so the reboots in a row are over.
+        rm -f "$REBOOT_COUNT_FILE"
         return
     fi
 
-    # Same predicate that auto_start_if_requested used to decide whether to skip starting the services.
-    if reboot_is_pending; then
-        # Increment reboot counter
-        REBOOT_COUNT_FILE="$HOME/.expidite/flags/reboot_count"
-        REBOOT_TIMESTAMP_FILE="$HOME/.expidite/flags/last_reboot_time"
+    count=$(($(quick_reboot_count) + 1))
+    echo "$count" > "$REBOOT_COUNT_FILE"
+    date +%s > "$LAST_REBOOT_TIME_FILE"
+    # These two files ARE the reboot-loop guard. `sudo reboot` syncs on a clean shutdown, but if this boot
+    # instead ends in a power cut or a watchdog reset the count is lost and the guard silently forgets how
+    # many times it has already gone round - the one failure it exists to stop.
+    sync
 
-        if [ -f "$REBOOT_COUNT_FILE" ]; then
-            reboot_count=$(<"$REBOOT_COUNT_FILE")
-            reboot_count=$((reboot_count + 1))
-        else
-            reboot_count=1
-        fi
-
-        echo "$reboot_count" > "$REBOOT_COUNT_FILE"
-        date +%s > "$REBOOT_TIMESTAMP_FILE"
-        # These two files ARE the cyclical-reboot guard. `sudo reboot` syncs on a clean shutdown, but if this
-        # boot instead ends in a power cut or a watchdog reset the counter is lost and the guard silently
-        # forgets how many times it has already gone round - the one failure it exists to stop.
-        sync
-
-        echo "Reboot required. This will be reboot #$reboot_count. Rebooting now..."
-        BOOT_HISTORY_PYTHON="$HOME/$venv_dir/bin/python"
-        BOOT_HISTORY_SCRIPT="$HOME/$venv_dir/scripts/boot_history.py"
-        "$BOOT_HISTORY_PYTHON" "$BOOT_HISTORY_SCRIPT" record-request \
-            "rpi_installer requested reboot #$reboot_count"
-        if ! sudo reboot; then
-            warn "reboot command failed."
-        fi
-    else
-        echo "No reboot required."
-        # We can safely reset the reboot counter here
-        REBOOT_COUNT_FILE="$HOME/.expidite/flags/reboot_count"
-        if [ -f "$REBOOT_COUNT_FILE" ]; then
-            rm "$REBOOT_COUNT_FILE"
-        fi
+    echo "Reboot required. This will be reboot #$count in a row. Rebooting now..."
+    "$HOME/$venv_dir/bin/python" "$HOME/$venv_dir/scripts/boot_history.py" record-request \
+        "rpi_installer requested reboot #$count"
+    if ! sudo reboot; then
+        warn "reboot command failed."
     fi
 }
 
@@ -1738,10 +1736,10 @@ run_step exit_unless_service_user
 acquire_installer_lock
 run_step ensure_passwordless_sudo
 run_step check_prerequisites "Check pre-requisites"
+run_step check_reboot_loop
 cd "$HOME/.expidite" || stop "Failed to change directory to $HOME/.expidite"
-run_step export_system_cfg # Before stagger_os_update, which needs venv_dir
-run_step stagger_os_update
-run_step wait_after_boot
+run_step export_system_cfg # Before delay_start, which needs venv_dir
+run_step delay_start
 run_step stop_expidite_service
 run_step set_leds_start
 run_step install_ssh_keys "Install SSH keys"
