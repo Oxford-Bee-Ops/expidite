@@ -124,22 +124,23 @@ ensure_passwordless_sudo() {
 # Prevent the Expidite RpiCore process from running while rpi_installer runs.
 ##############################################################################################################
 stop_expidite_service() {
-  # Stop the service if it is currently running.
-  # `systemctl stop` sends SIGTERM, which RpiCore turns into a graceful shutdown (flushing journals and
-  # spilling unsent uploads to the disk spool), and blocks until every process in the service cgroup has
-  # exited; systemd escalates to SIGKILL itself after TimeoutStopSec. So the installer never proceeds
-  # while RpiCore is still running. SIGKILL here is only the fallback if the stop fails outright; it is
-  # followed by another blocking stop because `systemctl kill` returns without waiting for process exit.
-  if systemctl is-active --quiet expidite.service; then
-      echo "Stopping expidite.service gracefully (may take a few minutes to flush data)..."
-      if ! sudo systemctl stop expidite.service; then
-          warn "failed to stop expidite.service; killing it"
-          sudo systemctl kill --signal=SIGKILL --kill-whom=all expidite.service || warn "failed to kill expidite.service"
-          sudo systemctl stop expidite.service || warn "failed to stop expidite.service after kill"
-      fi
-  fi
-  # Reset the restart counter so the upgrade isn't mistaken for an abnormal restart.
-  sudo systemctl reset-failed expidite.service 2>/dev/null || true
+    # Stop the service if it is currently running.
+    # `systemctl stop` sends SIGTERM, which RpiCore turns into a graceful shutdown (flushing journals and
+    # spilling unsent uploads to the disk spool), and blocks until every process in the service cgroup has
+    # exited; systemd escalates to SIGKILL itself after TimeoutStopSec. So the installer never proceeds
+    # while RpiCore is still running. SIGKILL here is only the fallback if the stop fails outright; it is
+    # followed by another blocking stop because `systemctl kill` returns without waiting for process exit.
+    if systemctl is-active --quiet expidite.service; then
+        echo "Stopping expidite.service gracefully (may take a few minutes to flush data)..."
+        if ! sudo systemctl stop expidite.service; then
+            warn "failed to stop expidite.service; killing it"
+            sudo systemctl kill --signal=SIGKILL --kill-whom=all expidite.service \
+                || warn "failed to kill expidite.service"
+            sudo systemctl stop expidite.service || warn "failed to stop expidite.service after kill"
+        fi
+    fi
+    # Reset the restart counter so the upgrade isn't mistaken for an abnormal restart.
+    sudo systemctl reset-failed expidite.service 2>/dev/null || true
 }
 
 ##############################################################################################################
@@ -1336,17 +1337,17 @@ alias_bcli() {
 # on a device with no connectivity.
 ##############################################################################################################
 wait_for_ntp_sync() {
-  MAX_WAIT=60
-  WAITED=0
+    MAX_WAIT=60
+    WAITED=0
 
-  until [ -f /run/systemd/timesync/synchronized ]; do
-      if [ "$WAITED" -ge "$MAX_WAIT" ]; then
-          echo "WARNING: NTP sync timed out after ${MAX_WAIT}s, continuing anyway"
-          break
-      fi
-      sleep 2
-      WAITED=$((WAITED + 2))
-  done
+    until [ -f /run/systemd/timesync/synchronized ]; do
+        if [ "$WAITED" -ge "$MAX_WAIT" ]; then
+            echo "WARNING: NTP sync timed out after ${MAX_WAIT}s, continuing anyway"
+            break
+        fi
+        sleep 2
+        WAITED=$((WAITED + 2))
+    done
 }
 
 ##############################################################################################################
