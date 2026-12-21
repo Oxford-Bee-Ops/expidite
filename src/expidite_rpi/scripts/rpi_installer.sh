@@ -814,47 +814,30 @@ install_expidite() {
 }
 
 ##############################################################################################################
-# Determine if we're using SSH or HTTPS and format URLs accordingly.
+# Rewrite the user's git repository URL as an ssh:// URL, when we have an SSH key for a private repository,
+# or as an https:// one. Both git ls-remote and pip accept these two forms.
+#
+# system.cfg may give the URL in any of the usual forms:
+#     github.com/owner/repo.git
+#     https://github.com/owner/repo.git
+#     git@github.com:owner/repo.git
+#     ssh://git@github.com/owner/repo.git
+# An ssh:// URL always logs in as git. An https:// one keeps any user name given, such as a token for a
+# private repository, except the git@ of an SSH URL. Prints nothing and fails if the URL is none of these
+# forms.
 ##############################################################################################################
-fix_my_git_repo() {
-    local git_repo_url="$1"
-    local use_ssh="$2"
-
+user_repo_url() {
+    local url=$1 use_ssh=$2 user host path
+    [[ $url =~ ^(https?://|ssh://)?([^@/]+@)?([^@/:]+)[:/](.+)$ ]] || return 1
+    user=${BASH_REMATCH[2]}
+    host=${BASH_REMATCH[3]}
+    path=${BASH_REMATCH[4]%/}
     if [ "$use_ssh" == "true" ]; then
-        # Convert to SSH format for pip: git@github.com:owner/repo.git
-        if [[ $git_repo_url == *"github.com/"* ]] && [[ $git_repo_url != *"git@"* ]]; then
-            # Convert "github.com/owner/repo.git" to "git@github.com:owner/repo.git"
-            git_repo_url="${git_repo_url/github.com\//github.com:}"
-            git_repo_url="git@$git_repo_url"
-        elif [[ $git_repo_url == *"github.com:"* ]] && [[ $git_repo_url != *"git@"* ]]; then
-            # Convert "github.com:owner/repo.git" to "git@github.com:owner/repo.git"
-            git_repo_url="git@$git_repo_url"
-        elif [[ $git_repo_url == *"https://github.com/"* ]]; then
-            # Convert "https://github.com/owner/repo.git" to "git@github.com:owner/repo.git"
-            git_repo_url="${git_repo_url/https:\/\/github.com\//git@github.com:}"
-        elif [[ $git_repo_url != *"git@"* ]]; then
-            # Fallback: assume it needs git@ prefix and colon format
-            git_repo_url="git@$git_repo_url"
-            # Convert any remaining forward slashes after github.com to colon
-            git_repo_url="${git_repo_url/github.com\//github.com:}"
-        fi
+        echo "ssh://git@$host/$path"
     else
-        # Convert to HTTPS format for public repos: https://github.com/owner/repo.git
-        if [[ $git_repo_url == *"git@github.com:"* ]]; then
-            # Convert "git@github.com:owner/repo.git" to "https://github.com/owner/repo.git"
-            git_repo_url="${git_repo_url/git@github.com:/https://github.com/}"
-        elif [[ $git_repo_url == *"git@github.com/"* ]]; then
-            # Convert "git@github.com/owner/repo.git" to "https://github.com/owner/repo.git"
-            git_repo_url="${git_repo_url/git@github.com\//https://github.com/}"
-        elif [[ $git_repo_url == *"github.com:"* ]] && [[ $git_repo_url != *"git@"* ]]; then
-            # Convert "github.com:owner/repo.git" to "https://github.com/owner/repo.git"
-            git_repo_url="${git_repo_url/github.com:/https://github.com/}"
-        elif [[ $git_repo_url != *"https://"* ]] && [[ $git_repo_url != *"http://"* ]]; then
-            # Add https:// prefix if missing
-            git_repo_url="https://$git_repo_url"
-        fi
+        [ "$user" == "git@" ] && user=""
+        echo "https://$user$host/$path"
     fi
-    echo "$git_repo_url"
 }
 
 ##############################################################################################################
@@ -916,7 +899,7 @@ install_user_code_from_package() {
 # Install user's code using `git clone` of either a private or public repository.
 ##############################################################################################################
 install_user_code_from_git_clone() {
-    local use_ssh fixed_git_repo_url project_name current_version updated_version remote_hash pip_url rc
+    local use_ssh repo_url project_name current_version updated_version remote_hash rc
     local hash_file="$HOME/.expidite/flags/user-repo-last-hash"
 
     if [ -z "$my_git_repo_url" ] || [ -z "$my_git_branch" ]; then
@@ -962,9 +945,11 @@ install_user_code_from_git_clone() {
         use_ssh="false"
     fi
 
-    # Fix the Git repository URL format based on access method (now that use_ssh is determined)
-    fixed_git_repo_url=$(fix_my_git_repo "$my_git_repo_url" "$use_ssh")
-    echo "Git Repository URL: $fixed_git_repo_url (using $([ "$use_ssh" == "true" ] && echo "SSH" || echo "HTTPS"))"
+    if ! repo_url=$(user_repo_url "$my_git_repo_url" "$use_ssh"); then
+        warn "my_git_repo_url '$my_git_repo_url' is not a git repository URL; not installing the user's code."
+        return 1
+    fi
+    echo "Git repository URL: $repo_url"
 
     ##########################################################################################################
     # [Re-]install the latest version of the user's code in the virtual environment
@@ -984,16 +969,10 @@ install_user_code_from_git_clone() {
         echo "Current version: $current_version"
     fi
 
-    remote_hash=$(git ls-remote "$fixed_git_repo_url" "refs/heads/$my_git_branch" | awk '{print $1}')
-    if [ "$use_ssh" == "true" ]; then
-        # pip needs ssh://git@github.com/owner/repo.git, not git@github.com:owner/repo.git.
-        pip_url="git+ssh://${fixed_git_repo_url/github.com:/github.com/}@$my_git_branch"
-    else
-        pip_url="git+$fixed_git_repo_url@$my_git_branch"
-    fi
+    remote_hash=$(git ls-remote "$repo_url" "refs/heads/$my_git_branch" | awk '{print $1}')
 
     save_expidite_version
-    install_if_changed "$project_name ($my_git_branch)" "$remote_hash" "$pip_url" "$hash_file"
+    install_if_changed "$project_name ($my_git_branch)" "$remote_hash" "git+$repo_url@$my_git_branch" "$hash_file"
     rc=$?
     restore_expidite_if_overridden
     if [ "$rc" -eq 0 ]; then
