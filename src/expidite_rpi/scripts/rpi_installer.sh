@@ -190,10 +190,8 @@ check_prerequisites() {
     [ -f "$HOME/.expidite/keys.env" ] || stop "Error: keys.env file is missing in $HOME/.expidite"
     command -v sudo >/dev/null 2>&1 || stop "Error: sudo is not installed or not available"
 
-    # Check ssh is enabled
     if ! systemctl is-active --quiet ssh; then
-        echo "Error: SSH is not enabled. Please enable SSH."
-        # This is not a fatal error, but we need to warn the user
+        warn "SSH is not enabled. Enable it to allow remote access to this device."
     fi
     # Check the OS is 64-bit. A Pi Zero may run either a 32-bit or a 64-bit OS image.
     if [ "$(getconf LONG_BIT)" == "64" ] || [ "$(uname -m)" == "aarch64" ]; then
@@ -801,18 +799,12 @@ install_expidite() {
         fi
     fi
 
-    # Make sure the rpi_installer.sh script is executable
-    # Check the script is in the venv directory
+    # Make sure the scripts that pip installed in the venv, including this one, are executable.
     [ -f "$HOME/$venv_dir/scripts/rpi_installer.sh" ] \
         || stop "Error: rpi_installer.sh not found in $HOME/$venv_dir/scripts/"
-    # Ensure the scripts are executable
-    if [ -d "$HOME/$venv_dir/scripts" ]; then
-        chmod +x "$HOME/$venv_dir/scripts"/*.sh || stop "Failed to make $HOME/$venv_dir/scripts/*.sh executable"
-        chmod +x "$HOME/$venv_dir/scripts"/*.py || stop "Failed to make $HOME/$venv_dir/scripts/*.py executable"
-        echo "Scripts made executable."
-    else
-        echo "Error: $HOME/$venv_dir/scripts/ directory not found"
-    fi
+    chmod +x "$HOME/$venv_dir/scripts"/*.sh || stop "Failed to make $HOME/$venv_dir/scripts/*.sh executable"
+    chmod +x "$HOME/$venv_dir/scripts"/*.py || stop "Failed to make $HOME/$venv_dir/scripts/*.py executable"
+    echo "Scripts made executable."
 }
 
 ##############################################################################################################
