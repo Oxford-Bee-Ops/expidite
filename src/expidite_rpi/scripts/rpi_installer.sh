@@ -572,57 +572,50 @@ create_and_activate_venv() {
 # the system package manager to install them.
 ##############################################################################################################
 install_os_packages() {
-    apt_dpkg_opts=(
+    # Keep our version of any changed config file rather than stopping at a dpkg prompt.
+    local apt_dpkg_opts=(
         -o Dpkg::Options::="--force-confdef"
         -o Dpkg::Options::="--force-confold"
     )
     { sudo apt-get update && sudo apt-get "${apt_dpkg_opts[@]}" upgrade -y; } \
         || warn "Failed to update package list"
-    if is_pi_zero; then
-        # A Pi Zero has its own package list, which has no rpi-connect-lite.
-        base_packages=(
-            pip
-            git
-            libsystemd-dev
-            ffmpeg
-            python3-smbus
-        )
-        science_packages=(
-            python3-scipy
-            python3-pandas
-            libopenblas0-pthread
-            libopenblas-dev
-            build-essential
-            gfortran
-            pkg-config
-            python3-dev
-        )
-        sudo apt-get "${apt_dpkg_opts[@]}" install -y "${base_packages[@]}" \
-            || warn "Failed to install base packages"
 
-        echo "Installing science stack for pandas/scipy/opencv."
-        sudo apt-get install -y "${science_packages[@]}" || warn "Failed to install science stack"
-    else
-        sudo apt-get \
-            "${apt_dpkg_opts[@]}" \
-            install -y \
-            pip git libsystemd-dev ffmpeg libcamera-dev python3-picamera2 \
-            python3-smbus || warn "Failed to install sensor packages"
-    fi
-    # If we install the lite version (no desktop), we need to install the full version of rpicam-apps
-    # Otherwise we get ERROR: *** Unable to find an appropriate H.264 codec ***
+    # apt-get installs nothing if any one package is unavailable, so the model-specific packages each have
+    # their own install: a package missing from them can't stop the packages every model needs.
+    local common_packages=(
+        pip
+        git
+        libsystemd-dev
+        ffmpeg
+        python3-smbus
+        libcamera-dev
+        python3-picamera2
+        rpicam-apps
+    )
+    # The science stack for pandas/scipy/opencv, which a Pi Zero takes from apt.
+    local zero_science_packages=(
+        python3-scipy
+        python3-pandas
+        libopenblas0-pthread
+        libopenblas-dev
+        build-essential
+        gfortran
+        pkg-config
+        python3-dev
+    )
+
+    # Raspberry Pi OS Lite ships rpicam-apps-lite, which has no H.264 encoder ("Unable to find an appropriate
+    # H.264 codec"). Purge it so that rpicam-apps, among the common packages, replaces it.
     sudo apt-get purge -y rpicam-apps-lite || warn "Failed to remove rpicam-apps-lite"
+    sudo apt-get "${apt_dpkg_opts[@]}" install -y "${common_packages[@]}" \
+        || warn "Failed to install packages: ${common_packages[*]}"
     if is_pi_zero; then
-        camera_python_packages=(
-            libcamera-dev
-            python3-picamera2
-            rpicam-apps
-        )
-        sudo apt-get install -y "${camera_python_packages[@]}" \
-            || warn "Failed to install camera packages"
+        sudo apt-get "${apt_dpkg_opts[@]}" install -y "${zero_science_packages[@]}" \
+            || warn "Failed to install science stack: ${zero_science_packages[*]}"
     else
-        sudo apt-get install -y rpi-connect-lite rpicam-apps \
-            || warn "Failed to install rpi connect and rpicam-apps"
+        # rpi-connect-lite is not available for Pi Zero.
+        sudo apt-get "${apt_dpkg_opts[@]}" install -y rpi-connect-lite \
+            || warn "Failed to install rpi-connect-lite"
     fi
     sudo apt-get autoremove -y || warn "Failed to remove unnecessary packages"
     # apt-get keeps every download; so cleanup old versions.
