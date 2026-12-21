@@ -54,6 +54,8 @@ fi
 
 SERVICE_USER="bee-ops"
 SERVICE_HOME="/home/$SERVICE_USER"
+# The installer's flag files. device_health.py reads rpi_installer_ran from here too, as FLAGS_DIR.
+FLAGS_DIR="$HOME/.expidite/flags"
 
 ##############################################################################################################
 # Output helpers.
@@ -203,7 +205,7 @@ check_prerequisites() {
     echo "All pre-requisites are met."
 
     # Ensure the flags directory exists
-    mkdir -p "$HOME/.expidite/flags"
+    mkdir -p "$FLAGS_DIR"
 }
 
 ##############################################################################################################
@@ -295,7 +297,7 @@ pip_install() {
 # were deleted from underneath them.
 ##############################################################################################################
 flag_reboot_required() {
-    touch "$HOME/.expidite/flags/reboot_required"
+    touch "$FLAGS_DIR/reboot_required"
     sync
 }
 
@@ -345,7 +347,7 @@ EXPIDITE_IMPORT_RESULT=""
 
 expidite_imports_ok() {
     local rc=0
-    EXPIDITE_IMPORT_RESULT=$("$HOME/$venv_dir/bin/python" -c "
+    EXPIDITE_IMPORT_RESULT=$("$VENV_PYTHON" -c "
 from expidite_rpi import RpiCore
 import expidite_rpi.management.management_service
 print('RpiCore and the management service module both import cleanly')
@@ -355,7 +357,7 @@ print('RpiCore and the management service module both import cleanly')
 
 # Where this venv installs packages. Empty if the venv's python cannot be run.
 expidite_site_packages() {
-    "$HOME/$venv_dir/bin/python" -c "import sysconfig; print(sysconfig.get_paths()['purelib'])" 2>/dev/null
+    "$VENV_PYTHON" -c "import sysconfig; print(sysconfig.get_paths()['purelib'])" 2>/dev/null
 }
 
 # Is expidite present on disk at all? This separates damage - present but unusable, which is what
@@ -366,7 +368,7 @@ expidite_site_packages() {
 # fall back to looking for the package directory because a zeroed dist-info can defeat `pip show` while
 # leaving behind a tree that still needs purging.
 expidite_is_installed() {
-    "$HOME/$venv_dir/bin/python" -m pip show expidite >/dev/null 2>&1 && return 0
+    "$VENV_PYTHON" -m pip show expidite >/dev/null 2>&1 && return 0
     local site_packages
     site_packages=$(expidite_site_packages)
     [ -n "$site_packages" ] && [ -d "$site_packages/expidite_rpi" ]
@@ -374,7 +376,7 @@ expidite_is_installed() {
 
 heal_broken_install() {
     local reason
-    if [ -f "$HOME/.expidite/flags/install_verification_failed" ]; then
+    if [ -f "$FLAGS_DIR/install_verification_failed" ]; then
         reason="the previous run failed verification"
     elif ! expidite_is_installed; then
         # Absence is not damage. On a first install - or on any run whose venv exists but was never
@@ -400,7 +402,7 @@ heal_broken_install() {
     fi
 
     echo_header "Repairing expidite install ($reason)"
-    cat "$HOME/.expidite/flags/install_verification_failed" 2>/dev/null
+    cat "$FLAGS_DIR/install_verification_failed" 2>/dev/null
     [ -n "$EXPIDITE_IMPORT_RESULT" ] && echo "$EXPIDITE_IMPORT_RESULT"
 
     # Applied to every install in this run, so the repair is not defeated by pip deciding the already-present
@@ -408,7 +410,7 @@ heal_broken_install() {
     PIP_HEAL_ARGS=(--force-reinstall --no-cache-dir)
     EXPIDITE_HEAL_ACTIVE="yes"
 
-    rm -f "$HOME/.expidite/flags/expidite-repo-last-hash" "$HOME/.expidite/flags/user-repo-last-hash"
+    rm -f "$FLAGS_DIR/expidite-repo-last-hash" "$FLAGS_DIR/user-repo-last-hash"
 
     if [ -z "$EXP_REMOTE_HASH" ]; then
         echo "No remote hash (GitHub unreachable); skipping the purge and leaving the current files in place."
@@ -469,6 +471,8 @@ export_system_cfg() {
     if [ -z "$expidite_git_branch" ]; then
         expidite_git_branch="main"
     fi
+
+    VENV_PYTHON="$SERVICE_HOME/$venv_dir/bin/python"
 }
 
 ##############################################################################################################
@@ -711,7 +715,7 @@ install_if_changed() {
 # Install expidite's RpiCore
 ##############################################################################################################
 install_expidite() {
-    local hash_file="$HOME/.expidite/flags/expidite-repo-last-hash"
+    local hash_file="$FLAGS_DIR/expidite-repo-last-hash"
     local repo_url="https://github.com/oxford-bee-ops/expidite.git"
     local current_version updated_version
     current_version=$(pip show expidite | grep Version)
@@ -858,7 +862,7 @@ install_user_code_from_package() {
 ##############################################################################################################
 install_user_code_from_git_clone() {
     local use_ssh repo_url project_name current_version updated_version remote_hash rc
-    local hash_file="$HOME/.expidite/flags/user-repo-last-hash"
+    local hash_file="$FLAGS_DIR/user-repo-last-hash"
 
     if [ -z "$my_git_repo_url" ] || [ -z "$my_git_branch" ]; then
         stop "Error: my_git_repo_url or my_git_branch is not set in system.cfg"
@@ -1160,7 +1164,6 @@ remove_unit() {
 # stop ordering; normal systemd dependencies keep the filesystem and journal available.
 ##############################################################################################################
 install_boot_history_service() {
-    local python_bin="$SERVICE_HOME/$venv_dir/bin/python"
     local boot_history_script="$SERVICE_HOME/$venv_dir/scripts/boot_history.py"
 
     write_unit_file /etc/systemd/system/expidite-boot-history.service << EOF
@@ -1180,8 +1183,8 @@ RemainAfterExit=yes
 TimeoutStartSec=30
 TimeoutStopSec=30
 User=$SERVICE_USER
-ExecStart=$python_bin $boot_history_script record-boot
-ExecStop=$python_bin $boot_history_script record-shutdown
+ExecStart=$VENV_PYTHON $boot_history_script record-boot
+ExecStop=$VENV_PYTHON $boot_history_script record-shutdown
 
 [Install]
 WantedBy=multi-user.target
@@ -1349,7 +1352,7 @@ User=$SERVICE_USER
 WorkingDirectory=$SERVICE_HOME/.expidite
 Environment="HOME=$SERVICE_HOME"
 Environment="OMP_WAIT_POLICY=PASSIVE"
-ExecStart=$SERVICE_HOME/$venv_dir/bin/python -m $my_start_script
+ExecStart=$VENV_PYTHON -m $my_start_script
 # Watchdog: systemd kills and restarts if the process doesn't notify within this time.
 WatchdogSec=60s
 NotifyAccess=main
@@ -1397,7 +1400,7 @@ After=time-sync.target
 User=$SERVICE_USER
 WorkingDirectory=$SERVICE_HOME/.expidite
 Environment="HOME=$SERVICE_HOME"
-ExecStart=$SERVICE_HOME/$venv_dir/bin/python -m expidite_rpi.management.management_service
+ExecStart=$VENV_PYTHON -m expidite_rpi.management.management_service
 Restart=always
 RestartSec=10
 TimeoutStopSec=10
@@ -1432,7 +1435,7 @@ EOF
 verify_expidite_install() {
     if expidite_imports_ok; then
         echo "Install verification passed: $EXPIDITE_IMPORT_RESULT"
-        rm -f "$HOME/.expidite/flags/install_verification_failed"
+        rm -f "$FLAGS_DIR/install_verification_failed"
         return 0
     fi
 
@@ -1440,7 +1443,7 @@ verify_expidite_install() {
     {
         echo "Install verification failed at $(date -Is)"
         echo "$EXPIDITE_IMPORT_RESULT"
-    } > "$HOME/.expidite/flags/install_verification_failed"
+    } > "$FLAGS_DIR/install_verification_failed"
     sync
 
     echo "!!! INSTALL VERIFICATION FAILED !!!"
@@ -1463,7 +1466,7 @@ auto_start_if_requested() {
         # If this run ends in a reboot, don't start the services now: they would begin collecting data only
         # to be stopped again seconds later by the reboot. The units are enabled, so systemd starts them on
         # the post-reboot boot (and the @reboot crontab entry re-runs this installer as well).
-        if [ -f "$HOME/.expidite/flags/install_verification_failed" ]; then
+        if [ -f "$FLAGS_DIR/install_verification_failed" ]; then
             # Starting it would only burn through StartLimitBurst (5 crashes in 600s) and leave the unit in
             # systemd's failed state, from which it will not restart even once the package is repaired. The
             # unit stays enabled, so a later boot with a good install starts it normally.
@@ -1634,9 +1637,9 @@ acquire_installer_lock() {
 # A run that needs no reboot ends the count. At MAX_QUICK_REBOOTS, check_reboot_loop turns automatic reboots
 # off until someone deletes REBOOTS_DISABLED_FLAG.
 ##############################################################################################################
-REBOOT_COUNT_FILE="$HOME/.expidite/flags/reboot_count"
-LAST_REBOOT_TIME_FILE="$HOME/.expidite/flags/last_reboot_time"
-REBOOTS_DISABLED_FLAG="$HOME/.expidite/flags/reboot_disabled"
+REBOOT_COUNT_FILE="$FLAGS_DIR/reboot_count"
+LAST_REBOOT_TIME_FILE="$FLAGS_DIR/last_reboot_time"
+REBOOTS_DISABLED_FLAG="$FLAGS_DIR/reboot_disabled"
 MAX_QUICK_REBOOTS=4
 
 # Print how many reboots in a row the installer has made, each less than an hour after the one before. A
@@ -1657,7 +1660,7 @@ quick_reboot_count() {
 check_reboot_loop() {
     local count
     # Each run decides afresh whether it needs a reboot.
-    rm -f "$HOME/.expidite/flags/reboot_required"
+    rm -f "$FLAGS_DIR/reboot_required"
 
     if [ -f "$REBOOTS_DISABLED_FLAG" ]; then
         echo "Automatic reboots are already disabled."
@@ -1687,9 +1690,9 @@ check_reboot_loop() {
 # deliberately also suppresses any reboot owed to an OS package update in the same run - a pending OS reboot
 # is a lesser problem than an unbreakable reboot loop, and it will be taken on the next clean install.
 reboot_is_pending() {
-    [ -f "$HOME/.expidite/flags/reboot_required" ] \
+    [ -f "$FLAGS_DIR/reboot_required" ] \
         && [ ! -f "$REBOOTS_DISABLED_FLAG" ] \
-        && [ ! -f "$HOME/.expidite/flags/install_verification_failed" ]
+        && [ ! -f "$FLAGS_DIR/install_verification_failed" ]
 }
 
 # Run at the end of every run.
@@ -1717,7 +1720,7 @@ reboot_if_required() {
     sync
 
     echo "Reboot required. This will be reboot #$count in a row. Rebooting now..."
-    "$HOME/$venv_dir/bin/python" "$HOME/$venv_dir/scripts/boot_history.py" record-request \
+    "$VENV_PYTHON" "$HOME/$venv_dir/scripts/boot_history.py" record-request \
         "rpi_installer requested reboot #$count"
     if ! sudo reboot; then
         warn "reboot command failed."
@@ -1770,5 +1773,5 @@ run_step set_leds_end
 
 # Add a flag file in the .expidite directory to indicate that the installer has run
 # We use the timestamp on this flag to determine the last update time
-touch "$HOME/.expidite/flags/rpi_installer_ran"
+touch "$FLAGS_DIR/rpi_installer_ran"
 echo "Expidite RPi installer completed successfully."
