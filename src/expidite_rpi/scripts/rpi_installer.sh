@@ -147,7 +147,7 @@ stop_expidite_service() {
 
 ##############################################################################################################
 # Wait before starting work, on the two cron runs that need to. This must run before stop_expidite_service,
-# so that RpiCore keeps collecting data while we wait, and after export_system_cfg, which sets venv_dir.
+# so that RpiCore keeps collecting data while we wait, and after export_system_cfg, which sets new_install.
 #
 # - The @reboot run waits 10 seconds to give the network time to come up before the git and pip steps.
 #   expidite.service is ordered After=network-online.target, but that ordering does not cover this script:
@@ -155,9 +155,7 @@ stop_expidite_service() {
 #   fail and are not retried until the next run. 10 seconds makes a working network more likely but does not
 #   guarantee it.
 # - The weekly os_update run waits a random 0-20 minutes, so that the whole fleet does not update at once and
-#   overload the network. A new install does not wait: someone is usually waiting for it. A new install is
-#   one with no venv yet, the same test create_and_activate_venv uses to set new_install, which it does only
-#   after this has run.
+#   overload the network. A new install does not wait: someone is usually waiting for it.
 #
 # Manual and IoT Hub runs happen long after boot, and one at a time, so they do not wait.
 ##############################################################################################################
@@ -169,7 +167,7 @@ delay_start() {
     elif [ "$os_update" != "yes" ]; then
         echo "Not a cron run; no wait needed."
         return
-    elif [ -z "$venv_dir" ] || [ ! -d "$HOME/$venv_dir" ]; then
+    elif [ "$new_install" == "yes" ]; then
         echo "New install; not staggering the OS update."
         return
     else
@@ -472,7 +470,15 @@ export_system_cfg() {
         expidite_git_branch="main"
     fi
 
+    [ -n "$venv_dir" ] || stop "Error: venv_dir is not set in system.cfg"
     VENV_PYTHON="$SERVICE_HOME/$venv_dir/bin/python"
+
+    # A new install is one with no venv yet. Decided here, before create_and_activate_venv makes the venv.
+    if [ -d "$HOME/$venv_dir" ]; then
+        new_install="no"
+    else
+        new_install="yes"
+    fi
 }
 
 ##############################################################################################################
@@ -534,21 +540,15 @@ install_ssh_keys() {
 # The venv location is specified in the system.cfg (venv_dir).
 ##############################################################################################################
 create_and_activate_venv() {
-    [ -n "$venv_dir" ] || stop "Error: venv_dir is not set in system.cfg"
-
-    # Check if the venv directory already exists
-    if [ -d "$HOME/$venv_dir" ]; then
+    if [ "$new_install" == "no" ]; then
         echo "Virtual environment already exists at $HOME/$venv_dir"
-        export new_install="no"
     else
-        # Create the virtual environment
         echo "Creating virtual environment at $venv_dir..."
         python3 -m venv "$HOME/$venv_dir" --system-site-packages \
             || stop "Failed to create virtual environment"
         echo "Virtual environment created successfully."
 
-        # Export a variable to indicate that this was a new install and that an os update is required
-        export new_install="yes"
+        # A new install needs the OS packages.
         export os_update="yes"
     fi
 
@@ -1734,7 +1734,7 @@ run_step ensure_passwordless_sudo
 run_step check_prerequisites "Check pre-requisites"
 run_step check_reboot_loop
 cd "$HOME/.expidite" || stop "Failed to change directory to $HOME/.expidite"
-run_step export_system_cfg # Before delay_start, which needs venv_dir
+run_step export_system_cfg # Before delay_start, which needs new_install
 run_step delay_start
 run_step stop_expidite_service
 run_step set_leds_start
