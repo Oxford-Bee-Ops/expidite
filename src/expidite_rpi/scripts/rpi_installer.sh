@@ -577,7 +577,8 @@ create_and_activate_venv() {
     else
         # Create the virtual environment
         echo "Creating virtual environment at $venv_dir..."
-        python -m venv "$HOME/$venv_dir" --system-site-packages || stop "Failed to create virtual environment"
+        python3 -m venv "$HOME/$venv_dir" --system-site-packages \
+            || stop "Failed to create virtual environment"
         echo "Virtual environment created successfully."
 
         # Export a variable to indicate that this was a new install and that an os update is required
