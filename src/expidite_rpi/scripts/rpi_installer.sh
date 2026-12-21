@@ -217,6 +217,21 @@ get_total_mem_mb() {
 }
 
 ##############################################################################################################
+# Installed versions of Python packages.
+##############################################################################################################
+# Print the version of the venv's Python package $1, such as 1.2.3, or nothing if it is not installed.
+installed_version() {
+    pip show "$1" 2>/dev/null | awk '/^Version:/{print $2}'
+}
+
+# Write version $2 to file $1, for get_version_info in configuration.py to report. The file keeps the
+# "Version: " prefix of `pip show` output, as it always has: the HEART records and the portal's version
+# history hold it, and the portal would count a change of format as a new version on every device.
+record_version() {
+    echo "${2:+Version: $2}" > "$1"
+}
+
+##############################################################################################################
 # Get the pip package name for a package installed from a git repository URL. The pip package name (from
 # pyproject.toml) may differ from the git repo name. Falls back to the repo name extracted from the URL if no
 # match is found.
@@ -711,8 +726,8 @@ install_if_changed() {
 install_expidite() {
     local hash_file="$FLAGS_DIR/expidite-repo-last-hash"
     local current_version updated_version
-    current_version=$(pip show expidite | grep Version)
-    echo "Current version: $current_version"
+    current_version=$(installed_version expidite)
+    echo "Current version: ${current_version:-not installed}"
 
     # If expidite is not installed, remove any hash left over from a previous installation.
     if [ -z "$current_version" ]; then
@@ -736,13 +751,13 @@ install_expidite() {
     # exactly the reboot loop we are trying to prevent.
     if install_if_changed "expidite ($expidite_git_branch)" "$EXP_REMOTE_HASH" \
             "git+$EXPIDITE_REPO_URL@$expidite_git_branch" "$hash_file"; then
-        updated_version=$(pip show expidite | grep Version)
-        echo "Expidite is now $updated_version"
-        # We store the updated_version in the flags directory for later use in logging
-        echo "$updated_version" > "$HOME/.expidite/expidite_code_version"
+        updated_version=$(installed_version expidite)
+        echo "Expidite is now version ${updated_version:-unknown}"
+        record_version "$HOME/.expidite/expidite_code_version" "$updated_version"
 
         if [ "$current_version" != "$updated_version" ]; then
-            echo "Expidite version has changed from $current_version to $updated_version. Reboot required."
+            echo "Expidite version has changed from ${current_version:-not installed}" \
+                "to ${updated_version:-unknown}. Reboot required."
             flag_reboot_required
         elif [ "$EXPIDITE_HEAL_ACTIVE" == "yes" ]; then
             # A repair reinstalls the *same* version, so the check above never fires - yet a repair needs the
@@ -802,15 +817,16 @@ user_repo_url() {
 _saved_expidite_version=""
 
 save_expidite_version() {
-    _saved_expidite_version=$(pip show expidite 2>/dev/null | awk '/^Version:/{print $2}')
+    _saved_expidite_version=$(installed_version expidite)
 }
 
 restore_expidite_if_overridden() {
     if [ "$expidite_git_branch" != "main" ]; then
         local exp_ver
-        exp_ver=$(pip show expidite 2>/dev/null | awk '/^Version:/{print $2}')
+        exp_ver=$(installed_version expidite)
         if [ -n "$_saved_expidite_version" ] && [ "$exp_ver" != "$_saved_expidite_version" ]; then
-            echo "Expidite was changed ($_saved_expidite_version -> $exp_ver) by user-code install."
+            echo "Expidite was changed ($_saved_expidite_version -> ${exp_ver:-not installed})" \
+                "by user-code install."
             echo "Restoring expidite from branch $expidite_git_branch..."
             pip_install "git+$EXPIDITE_REPO_URL@$expidite_git_branch" \
                 || warn "Failed to restore expidite from branch $expidite_git_branch"
@@ -832,7 +848,7 @@ install_user_code() {
 install_user_code_from_package() {
     local project_name current_version updated_version
     project_name=$(get_pip_package_name "$my_git_repo_url")
-    current_version=$(pip show "$project_name" 2>/dev/null | grep Version)
+    current_version=$(installed_version "$project_name")
 
     save_expidite_version
     # github_installer.py pips the wheel in-process, so it needs the same flush that pip_install performs.
@@ -840,14 +856,13 @@ install_user_code_from_package() {
     sync
     restore_expidite_if_overridden
 
-    updated_version=$(pip show "$project_name" 2>/dev/null | grep Version)
+    updated_version=$(installed_version "$project_name")
 
     if [[ "$current_version" != "$updated_version" ]]; then
         echo "User's code installation succeeded. Reboot required."
         flag_reboot_required
 
-        # We store the updated_version in the flags directory for later use in logging.
-        echo "$updated_version" > "$HOME/.expidite/user_code_version"
+        record_version "$HOME/.expidite/user_code_version" "$updated_version"
     fi
 }
 
@@ -911,7 +926,7 @@ install_user_code_from_git_clone() {
     # [Re-]install the latest version of the user's code in the virtual environment
     ##########################################################################################################
     project_name=$(get_pip_package_name "$my_git_repo_url")
-    current_version=$(pip show "$project_name" 2>/dev/null | grep Version)
+    current_version=$(installed_version "$project_name")
 
     # On a fresh install, clear any stale hash. If version lookup fails for an existing install,
     # keep the hash so we don't force reinstall/reboot loops.
@@ -938,11 +953,10 @@ install_user_code_from_git_clone() {
 
     # Re-resolve package name after install (may not have been installed before).
     project_name=$(get_pip_package_name "$my_git_repo_url")
-    updated_version=$(pip show "$project_name" 2>/dev/null | grep Version)
-    echo "User's code installation attempt completed. Current version: $updated_version"
+    updated_version=$(installed_version "$project_name")
+    echo "User's code installation attempt completed. Current version: ${updated_version:-unknown}"
 
-    # We store the updated_version in the flags directory for later use in logging
-    echo "$updated_version" > "$HOME/.expidite/user_code_version"
+    record_version "$HOME/.expidite/user_code_version" "$updated_version"
 }
 
 ##############################################################################################################
