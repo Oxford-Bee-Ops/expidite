@@ -1568,19 +1568,23 @@ make_persistent() {
     if [ "$auto_start" == "Yes" ]; then
         # Run the copy that pip installs in the venv, not this file: on a new device this file is the copy put
         # there by hand, which never gets updated.
-        local installer
-        installer="$HOME/$venv_dir/scripts/$(basename "${BASH_SOURCE[0]}")"
+        local installer="$HOME/$venv_dir/scripts/rpi_installer.sh"
         if [ ! -f "$installer" ]; then
             echo "Error: $installer not found; leaving crontab unchanged."
             return 1
         fi
 
-        # Delete and re-add the lines for either installer. The script self-logs to syslog (see the logging
-        # redirect near the top), so the cron entries do not need to pipe through `logger`.
-        crontab -l | grep -vE "(rpi|zero)_installer\.sh" | crontab -
+        # Replace the installer's lines, writing the crontab once. The script self-logs to syslog (see
+        # the logging redirect near the top), so the cron entries do not need to pipe through `logger`.
+        if ! {
+            crontab -l 2>/dev/null | grep -v "rpi_installer\.sh"
+            echo "@reboot /bin/bash $installer reboot"
+            echo "0 2 * * 1 /bin/bash $installer os_update"
+        } | crontab -; then
+            warn "failed to update crontab"
+            return 1
+        fi
         echo "Script added to crontab to run on reboot and at 2am Monday morning."
-        (crontab -l 2>/dev/null; echo "@reboot /bin/bash $installer reboot") | crontab -
-        (crontab -l 2>/dev/null; echo "0 2 * * 1 /bin/bash $installer os_update") | crontab -
     fi
 }
 
