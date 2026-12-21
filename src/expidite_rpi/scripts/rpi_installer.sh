@@ -54,6 +54,7 @@ fi
 
 SERVICE_USER="bee-ops"
 SERVICE_HOME="/home/$SERVICE_USER"
+EXPIDITE_REPO_URL="https://github.com/oxford-bee-ops/expidite.git"
 # The installer's flag files. device_health.py reads rpi_installer_ran from here too, as FLAGS_DIR.
 FLAGS_DIR="$HOME/.expidite/flags"
 
@@ -471,10 +472,13 @@ export_system_cfg() {
     fi
 
     [ -n "$venv_dir" ] || stop "Error: venv_dir is not set in system.cfg"
-    VENV_PYTHON="$SERVICE_HOME/$venv_dir/bin/python"
+    # The venv's full path, and the folder pip installs expidite's scripts into, this one included.
+    VENV_DIR="$HOME/$venv_dir"
+    SCRIPTS_DIR="$VENV_DIR/scripts"
+    VENV_PYTHON="$VENV_DIR/bin/python"
 
     # A new install is one with no venv yet. Decided here, before create_and_activate_venv makes the venv.
-    if [ -d "$HOME/$venv_dir" ]; then
+    if [ -d "$VENV_DIR" ]; then
         new_install="no"
     else
         new_install="yes"
@@ -541,10 +545,10 @@ install_ssh_keys() {
 ##############################################################################################################
 create_and_activate_venv() {
     if [ "$new_install" == "no" ]; then
-        echo "Virtual environment already exists at $HOME/$venv_dir"
+        echo "Virtual environment already exists at $VENV_DIR"
     else
         echo "Creating virtual environment at $venv_dir..."
-        python3 -m venv "$HOME/$venv_dir" --system-site-packages \
+        python3 -m venv "$VENV_DIR" --system-site-packages \
             || stop "Failed to create virtual environment"
         echo "Virtual environment created successfully."
 
@@ -553,7 +557,7 @@ create_and_activate_venv() {
     fi
 
     # Ensure the virtual environment exists before activating
-    [ -f "$HOME/$venv_dir/bin/activate" ] || stop "Error: Virtual environment activation script not found"
+    [ -f "$VENV_DIR/bin/activate" ] || stop "Error: Virtual environment activation script not found"
 
     # pip never prunes ~/.cache/pip. Installs here pass --no-cache-dir, but the pip that installs build tools
     # such as setuptools when a package is built from source doesn't inherit it, and pip run by hand uses the
@@ -563,7 +567,7 @@ create_and_activate_venv() {
 
     echo "Activating virtual environment..."
     # shellcheck source=/dev/null
-    source "$HOME/$venv_dir/bin/activate" || stop "Failed to activate virtual environment"
+    source "$VENV_DIR/bin/activate" || stop "Failed to activate virtual environment"
 }
 
 ##############################################################################################################
@@ -709,7 +713,6 @@ install_if_changed() {
 ##############################################################################################################
 install_expidite() {
     local hash_file="$FLAGS_DIR/expidite-repo-last-hash"
-    local repo_url="https://github.com/oxford-bee-ops/expidite.git"
     local current_version updated_version
     current_version=$(pip show expidite | grep Version)
     echo "Current version: $current_version"
@@ -726,7 +729,7 @@ install_expidite() {
     fi
 
     # expidite is a public repository, so HTTPS needs no key.
-    EXP_REMOTE_HASH=$(git ls-remote "$repo_url" "refs/heads/$expidite_git_branch" | awk '{print $1}')
+    EXP_REMOTE_HASH=$(git ls-remote "$EXPIDITE_REPO_URL" "refs/heads/$expidite_git_branch" | awk '{print $1}')
 
     # Repair a previously-failed install before install_if_changed's hash comparison can short-circuit it.
     # Placed after the ls-remote because it needs EXP_REMOTE_HASH.
@@ -735,7 +738,7 @@ install_expidite() {
     # A failed install flags no reboot: rebooting cannot fix a failed download, and doing so on every run is
     # exactly the reboot loop we are trying to prevent.
     if install_if_changed "expidite ($expidite_git_branch)" "$EXP_REMOTE_HASH" \
-            "git+$repo_url@$expidite_git_branch" "$hash_file"; then
+            "git+$EXPIDITE_REPO_URL@$expidite_git_branch" "$hash_file"; then
         updated_version=$(pip show expidite | grep Version)
         echo "Expidite is now $updated_version"
         # We store the updated_version in the flags directory for later use in logging
@@ -761,10 +764,10 @@ install_expidite() {
     fi
 
     # Make sure the scripts that pip installed in the venv, including this one, are executable.
-    [ -f "$HOME/$venv_dir/scripts/rpi_installer.sh" ] \
-        || stop "Error: rpi_installer.sh not found in $HOME/$venv_dir/scripts/"
-    chmod +x "$HOME/$venv_dir/scripts"/*.sh || stop "Failed to make $HOME/$venv_dir/scripts/*.sh executable"
-    chmod +x "$HOME/$venv_dir/scripts"/*.py || stop "Failed to make $HOME/$venv_dir/scripts/*.py executable"
+    [ -f "$SCRIPTS_DIR/rpi_installer.sh" ] \
+        || stop "Error: rpi_installer.sh not found in $SCRIPTS_DIR/"
+    chmod +x "$SCRIPTS_DIR"/*.sh || stop "Failed to make $SCRIPTS_DIR/*.sh executable"
+    chmod +x "$SCRIPTS_DIR"/*.py || stop "Failed to make $SCRIPTS_DIR/*.py executable"
     echo "Scripts made executable."
 }
 
@@ -812,7 +815,7 @@ restore_expidite_if_overridden() {
         if [ -n "$_saved_expidite_version" ] && [ "$exp_ver" != "$_saved_expidite_version" ]; then
             echo "Expidite was changed ($_saved_expidite_version -> $exp_ver) by user-code install."
             echo "Restoring expidite from branch $expidite_git_branch..."
-            pip_install "git+https://github.com/oxford-bee-ops/expidite.git@$expidite_git_branch" \
+            pip_install "git+$EXPIDITE_REPO_URL@$expidite_git_branch" \
                 || warn "Failed to restore expidite from branch $expidite_git_branch"
         fi
     fi
@@ -835,7 +838,7 @@ install_user_code_from_package() {
 
     save_expidite_version
     # github_installer.py pips the wheel in-process, so it needs the same flush that pip_install performs.
-    "$HOME/$venv_dir/scripts/github_installer.py"
+    "$SCRIPTS_DIR/github_installer.py"
     sync
     restore_expidite_if_overridden
 
@@ -1157,7 +1160,7 @@ remove_unit() {
 # stop ordering; normal systemd dependencies keep the filesystem and journal available.
 ##############################################################################################################
 install_boot_history_service() {
-    local boot_history_script="$SERVICE_HOME/$venv_dir/scripts/boot_history.py"
+    local boot_history_script="$SCRIPTS_DIR/boot_history.py"
 
     write_unit_file /etc/systemd/system/expidite-boot-history.service << EOF
 [Unit]
@@ -1277,7 +1280,7 @@ set_hostname() {
 alias_bcli() {
     # Create an alias for the bcli command
     if ! grep -qs "alias bcli=" "$HOME/.bashrc"; then
-        echo "alias bcli='source ~/$venv_dir/bin/activate && bcli'" >> ~/.bashrc
+        echo "alias bcli='source ~/$venv_dir/bin/activate && bcli'" >> "$HOME/.bashrc"
         echo "Alias for bcli created in .bashrc."
     else
         echo "Alias for bcli already exists in .bashrc."
@@ -1512,7 +1515,7 @@ make_persistent() {
     if [ "$auto_start" == "Yes" ]; then
         # Run the copy that pip installs in the venv, not this file: on a new device this file is the copy put
         # there by hand, which never gets updated.
-        local installer="$HOME/$venv_dir/scripts/rpi_installer.sh"
+        local installer="$SCRIPTS_DIR/rpi_installer.sh"
         if [ ! -f "$installer" ]; then
             echo "Error: $installer not found; leaving crontab unchanged."
             return 1
@@ -1549,10 +1552,10 @@ make_persistent() {
 ##############################################################################################################
 install_leds_service() {
     if [ "$manage_leds" == "Yes" ]; then
-        local led_script="$SERVICE_HOME/$venv_dir/scripts/led_control.py"
+        local led_script="$SCRIPTS_DIR/led_control.py"
         local written
         if [ ! -f "$led_script" ]; then
-            echo "Error: led_control.py script not found in $SERVICE_HOME/$venv_dir/scripts/"
+            echo "Error: led_control.py script not found in $SCRIPTS_DIR/"
             return
         fi
         # led_control.py uses only the standard library, so it runs with the system Python.
@@ -1713,7 +1716,7 @@ reboot_if_required() {
     sync
 
     echo "Reboot required. This will be reboot #$count in a row. Rebooting now..."
-    "$VENV_PYTHON" "$HOME/$venv_dir/scripts/boot_history.py" record-request \
+    "$VENV_PYTHON" "$SCRIPTS_DIR/boot_history.py" record-request \
         "rpi_installer requested reboot #$count"
     if ! sudo reboot; then
         warn "reboot command failed."
