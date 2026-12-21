@@ -64,12 +64,13 @@ The following steps enable you to run the default example sensor on your RPI. Do
 
 - Physically build your RPI and attach your chosen sensors.
 - Get an SD card with the Raspberry Pi OS. If you use Raspberry Pi Imager, enabling SSH access and including default Wifi config will make your life easier.
+- Set the username to **bee-ops**. The installer runs only as this user.
 - Install the SD card and power up your RPI.
 - Copy the template [keys.env](https://github.com/Oxford-Bee-Ops/expidite/blob/main/src/expidite_rpi/example/keys.env) and [system.cfg](https://github.com/Oxford-Bee-Ops/expidite/blob/main/src/expidite_rpi/example/system.cfg) from `src/expidite_rpi/example/` in the GitHub repo to your own computer or project.
 - Edit **keys.env**:
     - Set `cloud_storage_key` to the Shared Access Signature for your Azure Storage accounts (see explanatory notes in keys.env).
     - For security reasons, do **not** check your keys.env into Git.
-- Log in to your RPI:
+- Log in to your RPI as bee-ops:
     - create an **.expidite** folder in your user home directory 
         - `mkdir ~/.expidite`
     - copy your **keys.env** and **system.cfg** to the .expidite folder

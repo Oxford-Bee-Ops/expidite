@@ -53,6 +53,7 @@ elif [ "$1" == "reboot" ]; then
 fi
 
 SERVICE_USER="bee-ops"
+SERVICE_HOME="/home/$SERVICE_USER"
 
 ##############################################################################################################
 # Output helpers.
@@ -85,21 +86,21 @@ warn() {
 }
 
 ##############################################################################################################
-# Refuse to run as root / under sudo.
+# Refuse to run as anyone but the service user, with its own home directory.
 #
 # This script must run as the unprivileged service user ($SERVICE_USER); it escalates with `sudo` internally
-# only for the specific steps that need it. Running the whole script as root (e.g. `sudo rpi_installer.sh`)
-# breaks the install because $HOME resolves to /root: the venv, ~/.expidite config, SSH keys, crontab and the
-# systemd User= settings all end up associated with the wrong user.
+# only for the specific steps that need it. It builds the venv, ~/.expidite config, SSH keys and crontab under
+# $HOME, but the systemd units it writes run as $SERVICE_USER from $SERVICE_HOME. Run as anyone else (root,
+# say, through `sudo rpi_installer.sh`), the two disagree and the services point at files that do not exist.
 ##############################################################################################################
-exit_if_run_as_root() {
-    if [ "$(id -u)" -eq 0 ]; then
-        echo "ERROR: rpi_installer.sh must NOT be run as root or with sudo." >&2
-        echo "It runs as the '$SERVICE_USER' user and uses sudo internally only where required." >&2
-        echo "Re-run it without sudo, for example:" >&2
+exit_unless_service_user() {
+    if [ "$(id -un)" != "$SERVICE_USER" ] || [ "$HOME" != "$SERVICE_HOME" ]; then
+        echo "ERROR: rpi_installer.sh must run as the '$SERVICE_USER' user, with HOME=$SERVICE_HOME." >&2
+        echo "It is running as '$(id -un)', with HOME=$HOME." >&2
+        echo "It uses sudo internally only where required, so do not run it with sudo. Run it as:" >&2
+        echo "    sudo -u $SERVICE_USER -H ./rpi_installer.sh" >&2
+        echo "or, logged in as $SERVICE_USER:" >&2
         echo "    ./rpi_installer.sh" >&2
-        echo "or, from a root shell, run it as the service user:" >&2
-        echo "    sudo -u $SERVICE_USER ./rpi_installer.sh" >&2
         exit 1
     fi
 }
@@ -1217,18 +1218,61 @@ configure_swap() {
 }
 
 ##############################################################################################################
+# systemd unit helpers.
+##############################################################################################################
+# Write the text on stdin to a unit file or drop-in, and reload systemd, only if the file does not already
+# hold exactly that text, so that a run that changes nothing leaves systemd alone. Returns 0 if it wrote the
+# file, 1 if the file was already up to date, 2 if the write failed.
+write_unit_file() {
+    local path=$1 content
+    content=$(cat)
+    if [ -f "$path" ] && [ "$(cat "$path")" == "$content" ]; then
+        echo "$path is up to date."
+        return 1
+    fi
+    sudo mkdir -p "$(dirname "$path")"
+    if ! printf '%s\n' "$content" | sudo tee "$path" > /dev/null; then
+        warn "failed to write $path"
+        return 2
+    fi
+    sudo systemctl daemon-reload
+    echo "$path written."
+}
+
+# Stop, disable and delete a unit in /etc/systemd/system.
+remove_unit() {
+    local name=$1
+    local path="/etc/systemd/system/$name"
+
+    # Ask systemd as well as looking for the file, so that a service running without its file is stopped.
+    if [ ! -f "$path" ] && ! systemctl is-active --quiet "$name"; then
+        echo "$name is not installed; nothing to remove."
+        return
+    fi
+
+    # Stopping a service that is not running succeeds. If the stop fails, keep the file, so that the next run
+    # finds the service and tries again.
+    if ! sudo systemctl stop "$name"; then
+        warn "failed to stop $name; leaving it for the next run to try again."
+        return 1
+    fi
+    # A failed disable leaves only a link to the removed file, which systemd cannot start.
+    sudo systemctl disable "$name" || warn "failed to disable $name"
+    sudo rm -f "$path"
+    sudo systemctl daemon-reload
+    echo "$name removed."
+}
+
+##############################################################################################################
 # Persist minimal evidence across reboots. The service records this boot when it starts, then records an
 # orderly shutdown after expidite.service has stopped. Before=expidite.service creates the required reverse
 # stop ordering; normal systemd dependencies keep the filesystem and journal available.
 ##############################################################################################################
 install_boot_history_service() {
-    SERVICE_USER="bee-ops"
-    SERVICE_HOME="/home/$SERVICE_USER"
-    PYTHON_BIN="$SERVICE_HOME/$venv_dir/bin/python"
-    BOOT_HISTORY_SCRIPT="$SERVICE_HOME/$venv_dir/scripts/boot_history.py"
-    BOOT_HISTORY_SERVICE_FILE="/etc/systemd/system/expidite-boot-history.service"
+    local python_bin="$SERVICE_HOME/$venv_dir/bin/python"
+    local boot_history_script="$SERVICE_HOME/$venv_dir/scripts/boot_history.py"
 
-    sudo tee "$BOOT_HISTORY_SERVICE_FILE" > /dev/null << EOF
+    write_unit_file /etc/systemd/system/expidite-boot-history.service << EOF
 [Unit]
 Description=Expidite boot history recorder
 # Deliberately not After=time-sync.target, which waits for NTP sync: record the boot straight away, so that a
@@ -1245,14 +1289,12 @@ RemainAfterExit=yes
 TimeoutStartSec=30
 TimeoutStopSec=30
 User=$SERVICE_USER
-ExecStart=$PYTHON_BIN $BOOT_HISTORY_SCRIPT record-boot
-ExecStop=$PYTHON_BIN $BOOT_HISTORY_SCRIPT record-shutdown
+ExecStart=$python_bin $boot_history_script record-boot
+ExecStop=$python_bin $boot_history_script record-shutdown
 
 [Install]
 WantedBy=multi-user.target
 EOF
-
-    sudo systemctl daemon-reload
     sudo systemctl enable --now expidite-boot-history.service
 }
 
@@ -1383,14 +1425,10 @@ wait_for_ntp_sync() {
 # time-sync.target, not boot.
 ##############################################################################################################
 enable_wait_for_ntp_sync_at_boot() {
-    TIME_WAIT_SYNC_DROPIN_DIR="/etc/systemd/system/systemd-time-wait-sync.service.d"
-
-    sudo mkdir -p "$TIME_WAIT_SYNC_DROPIN_DIR"
-    sudo tee "$TIME_WAIT_SYNC_DROPIN_DIR/expidite.conf" > /dev/null << EOF
+    write_unit_file /etc/systemd/system/systemd-time-wait-sync.service.d/expidite.conf << EOF
 [Service]
 TimeoutStartSec=90
 EOF
-    sudo systemctl daemon-reload
     sudo systemctl enable systemd-time-wait-sync.service
 }
 
@@ -1400,12 +1438,7 @@ EOF
 # values from system.cfg.
 ##############################################################################################################
 install_expidite_service() {
-    SERVICE_FILE="/etc/systemd/system/expidite.service"
-    SERVICE_USER="bee-ops"
-    SERVICE_HOME="/home/$SERVICE_USER"
-    PYTHON_BIN="$SERVICE_HOME/$venv_dir/bin/python"
-
-    sudo tee "$SERVICE_FILE" > /dev/null << EOF
+    write_unit_file /etc/systemd/system/expidite.service << EOF
 [Unit]
 Description=Expidite
 # Start after NTP sync, so timestamped filenames and logs are correct. enable_wait_for_ntp_sync_at_boot holds
@@ -1425,7 +1458,7 @@ User=$SERVICE_USER
 WorkingDirectory=$SERVICE_HOME/.expidite
 Environment="HOME=$SERVICE_HOME"
 Environment="OMP_WAIT_POLICY=PASSIVE"
-ExecStart=$PYTHON_BIN -m $my_start_script
+ExecStart=$SERVICE_HOME/$venv_dir/bin/python -m $my_start_script
 # Watchdog: systemd kills and restarts if the process doesn't notify within this time.
 WatchdogSec=60s
 NotifyAccess=main
@@ -1438,7 +1471,7 @@ TimeoutStartSec=60
 # once, so an in-flight rpicam-vid dies and its sensor thread logs a fault before RpiCore's SIGTERM handler can
 # set the flag - which _SuppressShutdownFaultsFilter relies on to drop that expected teardown noise. ExecStop
 # runs to completion before the signal is sent, closing that race. The MAINPID check skips the touch when the
-# process has already exited on its own (a crash), so a stale flag cannot suppress real faults. $$ is systemd's
+# process has already exited on its own (a crash), so a stale flag cannot suppress real faults. \$\$ is systemd's
 # escape for a literal $, leaving MAINPID for sh to read from the environment systemd provides. The leading -
 # means a failed touch (e.g. read-only filesystem) is ignored rather than leaving the unit in the failed state.
 ExecStop=-/bin/sh -c 'if [ -n "\$\$MAINPID" ]; then touch $SERVICE_HOME/.expidite/flags/STOP_EXPIDITE_FLAG; fi'
@@ -1451,46 +1484,15 @@ SyslogIdentifier=EXPIDITE
 [Install]
 WantedBy=multi-user.target
 EOF
-
-    sudo systemctl daemon-reload
     sudo systemctl enable expidite.service
     echo "expidite.service installed and enabled."
-}
-
-##############################################################################################################
-# Remove expidite as a systemd service.
-##############################################################################################################
-remove_expidite_service() {
-    SERVICE_FILE="/etc/systemd/system/expidite.service"
-
-    if [ ! -f "$SERVICE_FILE" ]; then
-        echo "expidite.service is not installed; nothing to remove."
-        return
-    fi
-
-    # Stop the service if it is currently running.
-    if systemctl is-active --quiet expidite.service; then
-        sudo systemctl stop expidite.service || warn "failed to stop expidite.service"
-    fi
-
-    # Disable the service so it no longer starts automatically.
-    sudo systemctl disable expidite.service || warn "failed to disable expidite.service"
-
-    # Remove the service file and reload the daemon.
-    sudo rm -f "$SERVICE_FILE"
-    sudo systemctl daemon-reload
-    echo "expidite.service removed."
 }
 
 ##############################################################################################################
 # Install the expidite management service (IoT Hub) as a systemd service.
 ##############################################################################################################
 install_management_service() {
-    MGMT_SERVICE_FILE="/etc/systemd/system/expidite-management.service"
-    SERVICE_HOME="/home/$SERVICE_USER"
-    PYTHON_BIN="$SERVICE_HOME/$venv_dir/bin/python"
-
-    sudo tee "$MGMT_SERVICE_FILE" > /dev/null << EOF
+    write_unit_file /etc/systemd/system/expidite-management.service << EOF
 [Unit]
 Description=Expidite Management Service
 After=network-online.target
@@ -1504,7 +1506,7 @@ After=time-sync.target
 User=$SERVICE_USER
 WorkingDirectory=$SERVICE_HOME/.expidite
 Environment="HOME=$SERVICE_HOME"
-ExecStart=$PYTHON_BIN -m expidite_rpi.management.management_service
+ExecStart=$SERVICE_HOME/$venv_dir/bin/python -m expidite_rpi.management.management_service
 Restart=always
 RestartSec=10
 TimeoutStopSec=10
@@ -1514,30 +1516,7 @@ SyslogIdentifier=EXPIDITE-MGMT
 [Install]
 WantedBy=multi-user.target
 EOF
-
-    sudo systemctl daemon-reload
     sudo systemctl enable expidite-management.service
-}
-
-##############################################################################################################
-# Remove the expidite management service systemd service.
-##############################################################################################################
-remove_management_service() {
-    MGMT_SERVICE_FILE="/etc/systemd/system/expidite-management.service"
-
-    if [ ! -f "$MGMT_SERVICE_FILE" ]; then
-        echo "expidite-management.service is not installed; nothing to remove."
-        return
-    fi
-
-    if systemctl is-active --quiet expidite-management.service; then
-        sudo systemctl stop expidite-management.service || warn "failed to stop expidite-management.service"
-    fi
-
-    sudo systemctl disable expidite-management.service || warn "failed to disable expidite-management.service"
-    sudo rm -f "$MGMT_SERVICE_FILE"
-    sudo systemctl daemon-reload
-    echo "expidite-management.service removed."
 }
 
 ##############################################################################################################
@@ -1627,7 +1606,8 @@ auto_start_if_requested() {
         fi
     else
         echo "Auto-start is not enabled in system.cfg or not appropriate to this install type."
-        run_step remove_expidite_service
+        echo_header "Remove expidite.service"
+        remove_unit expidite.service
     fi
 
     if [ "$auto_start_management_service" == "Yes" ]; then
@@ -1649,7 +1629,8 @@ auto_start_if_requested() {
         fi
     else
         echo "Auto-start Management Service is not enabled in system.cfg or not appropriate to this install type."
-        run_step remove_management_service
+        echo_header "Remove expidite-management.service"
+        remove_unit expidite-management.service
     fi
 }
 
@@ -1693,17 +1674,20 @@ make_persistent() {
 ##############################################################################################################
 install_leds_service() {
     if [ "$manage_leds" == "Yes" ]; then
-        local service_file="/etc/systemd/system/led-manager.service"
-        local led_script="$HOME/$venv_dir/scripts/led_control.py"
-        local unit
+        local led_script="$SERVICE_HOME/$venv_dir/scripts/led_control.py"
+        local written
+        if [ ! -f "$led_script" ]; then
+            echo "Error: led_control.py script not found in $SERVICE_HOME/$venv_dir/scripts/"
+            return
+        fi
         # led_control.py uses only the standard library, so it runs with the system Python.
-        unit=$(cat << EOF
+        write_unit_file /etc/systemd/system/led-manager.service << EOF
 [Unit]
 Description=LED Manager Service
 After=multi-user.target
 
 [Service]
-User=$(id -un)
+User=$SERVICE_USER
 ExecStart=/usr/bin/python3 $led_script
 Restart=on-failure
 RestartSec=2
@@ -1712,18 +1696,10 @@ LimitNOFILE=1024
 [Install]
 WantedBy=multi-user.target
 EOF
-)
-        if [ ! -f "$led_script" ]; then
-            echo "Error: led_control.py script not found in $HOME/$venv_dir/scripts/"
-            return
-        fi
-        if [ -f "$service_file" ] && [ "$(cat "$service_file")" == "$unit" ]; then
-            echo "led-manager.service file is up to date."
-        else
-            printf '%s\n' "$unit" | sudo tee "$service_file" > /dev/null
-            sudo systemctl daemon-reload
+        written=$?
+        if [ "$written" -eq 0 ]; then
             sudo systemctl restart led-manager.service || stop "Failed to start led-manager.service"
-            echo "led-manager.service file written and the service restarted."
+            echo "led-manager.service restarted."
         fi
         # Does nothing if the service is already enabled and running.
         if ! sudo systemctl enable --now led-manager.service; then
@@ -1733,30 +1709,8 @@ EOF
         echo "led-manager.service is enabled and running."
     else
         echo "LED management is not enabled in system.cfg."
-        remove_leds_service
+        remove_unit led-manager.service
     fi
-}
-
-remove_leds_service() {
-    local service_file="/etc/systemd/system/led-manager.service"
-
-    # Ask systemd as well as looking for the file, so that a service running without its file is stopped.
-    if [ ! -f "$service_file" ] && ! systemctl is-active --quiet led-manager.service; then
-        echo "led-manager.service is not installed; nothing to remove."
-        return
-    fi
-
-    # Stopping a service that is not running succeeds. If the stop fails, keep the file, so that the next run
-    # finds the service and tries again.
-    if ! sudo systemctl stop led-manager.service; then
-        warn "failed to stop led-manager.service; leaving it for the next run to try again."
-        return 1
-    fi
-    # A failed disable leaves only a link to the removed file, which systemd cannot start.
-    sudo systemctl disable led-manager.service || warn "failed to disable led-manager.service"
-    sudo rm -f "$service_file"
-    sudo systemctl daemon-reload
-    echo "led-manager.service removed."
 }
 
 ##############################################################################################################
@@ -1847,9 +1801,9 @@ reboot_if_required() {
 #
 ##############################################################################################################
 echo_header "Starting RPi installer.  (os_update=$os_update)"
-run_step exit_if_run_as_root
-# Before anything with side effects: exit_if_run_as_root comes first only because running as root would take
-# the lock under the wrong $HOME.
+run_step exit_unless_service_user
+# Before anything with side effects: exit_unless_service_user comes first only because running as another user
+# would take the lock under the wrong $HOME.
 acquire_installer_lock
 run_step ensure_passwordless_sudo
 run_step check_prerequisites "Check pre-requisites"
