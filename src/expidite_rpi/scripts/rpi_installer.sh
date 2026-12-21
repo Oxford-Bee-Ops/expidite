@@ -186,7 +186,9 @@ check_prerequisites() {
     [ -f "$HOME/.expidite/keys.env" ] || stop "keys.env file is missing in $HOME/.expidite"
     command -v sudo >/dev/null 2>&1 || stop "sudo is not installed or not available"
 
-    if ! systemctl is-active --quiet ssh; then
+    # Ask whether SSH is enabled, not whether it is running: at boot this runs from cron before delay_start's
+    # wait, often before ssh.service has finished starting. The socket counts too, for socket-activated SSH.
+    if ! systemctl is-enabled --quiet ssh.service && ! systemctl is-enabled --quiet ssh.socket; then
         warn "SSH is not enabled. Enable it to allow remote access to this device."
     fi
     # Check the OS is 64-bit. A Pi Zero may run either a 32-bit or a 64-bit OS image.
