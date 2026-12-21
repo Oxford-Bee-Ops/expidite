@@ -79,7 +79,7 @@ run_step() {
 
 # Report an error and stop the installer.
 stop() {
-    echo "$*" >&2
+    echo "Error: $*" >&2
     exit 1
 }
 
@@ -98,13 +98,12 @@ warn() {
 ##############################################################################################################
 exit_unless_service_user() {
     if [ "$(id -un)" != "$SERVICE_USER" ] || [ "$HOME" != "$SERVICE_HOME" ]; then
-        echo "ERROR: rpi_installer.sh must run as the '$SERVICE_USER' user, with HOME=$SERVICE_HOME." >&2
-        echo "It is running as '$(id -un)', with HOME=$HOME." >&2
-        echo "It uses sudo internally only where required, so do not run it with sudo. Run it as:" >&2
-        echo "    sudo -u $SERVICE_USER -H ./rpi_installer.sh" >&2
-        echo "or, logged in as $SERVICE_USER:" >&2
-        echo "    ./rpi_installer.sh" >&2
-        exit 1
+        stop "rpi_installer.sh must run as the '$SERVICE_USER' user, with HOME=$SERVICE_HOME.
+It is running as '$(id -un)', with HOME=$HOME.
+It uses sudo internally only where required, so do not run it with sudo. Run it as:
+    sudo -u $SERVICE_USER -H ./rpi_installer.sh
+or, logged in as $SERVICE_USER:
+    ./rpi_installer.sh"
     fi
 }
 
@@ -136,10 +135,10 @@ stop_expidite_service() {
     if systemctl is-active --quiet expidite.service; then
         echo "Stopping expidite.service gracefully (may take a few minutes to flush data)..."
         if ! sudo systemctl stop expidite.service; then
-            warn "failed to stop expidite.service; killing it"
+            warn "Failed to stop expidite.service; killing it"
             sudo systemctl kill --signal=SIGKILL --kill-whom=all expidite.service \
-                || warn "failed to kill expidite.service"
-            sudo systemctl stop expidite.service || warn "failed to stop expidite.service after kill"
+                || warn "Failed to kill expidite.service"
+            sudo systemctl stop expidite.service || warn "Failed to stop expidite.service after kill"
         fi
     fi
     # Reset the restart counter so the upgrade isn't mistaken for an abnormal restart.
@@ -182,10 +181,10 @@ delay_start() {
 # Check pre-requisites.
 ##############################################################################################################
 check_prerequisites() {
-    [ -d "$HOME/.expidite" ] || stop "Error: $HOME/.expidite directory is missing"
-    [ -f "$HOME/.expidite/system.cfg" ] || stop "Error: system.cfg file is missing in $HOME/.expidite"
-    [ -f "$HOME/.expidite/keys.env" ] || stop "Error: keys.env file is missing in $HOME/.expidite"
-    command -v sudo >/dev/null 2>&1 || stop "Error: sudo is not installed or not available"
+    [ -d "$HOME/.expidite" ] || stop "$HOME/.expidite directory is missing"
+    [ -f "$HOME/.expidite/system.cfg" ] || stop "system.cfg file is missing in $HOME/.expidite"
+    [ -f "$HOME/.expidite/keys.env" ] || stop "keys.env file is missing in $HOME/.expidite"
+    command -v sudo >/dev/null 2>&1 || stop "sudo is not installed or not available"
 
     if ! systemctl is-active --quiet ssh; then
         warn "SSH is not enabled. Enable it to allow remote access to this device."
@@ -197,9 +196,8 @@ check_prerequisites() {
         echo "32-bit OS detected (armv7/armhf)."
         echo "Proceeding with install for Pi Zero profile."
     else
-        echo "!!! 32-bit OS detected !!!"
-        echo "RpiCore is not supported on 32-bit OS because key packages like Ultralytics require 64-bit."
-        stop "Please install a 64-bit OS and re-run this script."
+        stop "32-bit OS detected. RpiCore is not supported on a 32-bit OS because key packages like" \
+            "Ultralytics require 64-bit. Please install a 64-bit OS and re-run this script."
     fi
     echo "All pre-requisites are met."
 
@@ -471,7 +469,7 @@ export_system_cfg() {
         expidite_git_branch="main"
     fi
 
-    [ -n "$venv_dir" ] || stop "Error: venv_dir is not set in system.cfg"
+    [ -n "$venv_dir" ] || stop "venv_dir is not set in system.cfg"
     # The venv's full path, and the folder pip installs expidite's scripts into, this one included.
     VENV_DIR="$HOME/$venv_dir"
     SCRIPTS_DIR="$VENV_DIR/scripts"
@@ -530,12 +528,11 @@ install_ssh_keys() {
                 || stop "Failed to copy $my_git_ssh_private_key_file to ~/.ssh"
             chmod 600 "$HOME/.ssh/$my_git_ssh_private_key_file" \
                 || stop "Failed to set permissions for $my_git_ssh_private_key_file"
+            echo "SSH keys installed successfully."
         else
-            echo "Error: Private key file $my_git_ssh_private_key_file does not exist in $HOME/.expidite"
-            # This is not a fatal error (it may be intentional if a public repo), but we need to warn the user
+            # Not fatal: a public repository needs no key.
+            warn "Private key file $my_git_ssh_private_key_file does not exist in $HOME/.expidite"
         fi
-
-        echo "SSH keys installed successfully."
     fi
 }
 
@@ -557,7 +554,7 @@ create_and_activate_venv() {
     fi
 
     # Ensure the virtual environment exists before activating
-    [ -f "$VENV_DIR/bin/activate" ] || stop "Error: Virtual environment activation script not found"
+    [ -f "$VENV_DIR/bin/activate" ] || stop "Virtual environment activation script not found"
 
     # pip never prunes ~/.cache/pip. Installs here pass --no-cache-dir, but the pip that installs build tools
     # such as setuptools when a package is built from source doesn't inherit it, and pip run by hand uses the
@@ -698,7 +695,7 @@ install_if_changed() {
 
     echo "Installing $name at commit $remote_hash (last installed: ${local_hash:-none})."
     if ! pip_install "${PIP_HEAL_ARGS[@]}" "$pip_url"; then
-        echo "Failed to install $name; hash NOT updated, so the next run tries again."
+        warn "Failed to install $name; hash NOT updated, so the next run tries again."
         return 2
     fi
     echo "$remote_hash" > "$hash_file"
@@ -765,7 +762,7 @@ install_expidite() {
 
     # Make sure the scripts that pip installed in the venv, including this one, are executable.
     [ -f "$SCRIPTS_DIR/rpi_installer.sh" ] \
-        || stop "Error: rpi_installer.sh not found in $SCRIPTS_DIR/"
+        || stop "rpi_installer.sh not found in $SCRIPTS_DIR/"
     chmod +x "$SCRIPTS_DIR"/*.sh || stop "Failed to make $SCRIPTS_DIR/*.sh executable"
     chmod +x "$SCRIPTS_DIR"/*.py || stop "Failed to make $SCRIPTS_DIR/*.py executable"
     echo "Scripts made executable."
@@ -833,6 +830,7 @@ install_user_code() {
 # Install user's code from a Python wheel in a GitHub release in a GitHub private repository.
 ##############################################################################################################
 install_user_code_from_package() {
+    local project_name current_version updated_version
     project_name=$(get_pip_package_name "$my_git_repo_url")
     current_version=$(pip show "$project_name" 2>/dev/null | grep Version)
 
@@ -861,7 +859,7 @@ install_user_code_from_git_clone() {
     local hash_file="$FLAGS_DIR/user-repo-last-hash"
 
     if [ -z "$my_git_repo_url" ] || [ -z "$my_git_branch" ]; then
-        stop "Error: my_git_repo_url or my_git_branch is not set in system.cfg"
+        stop "my_git_repo_url or my_git_branch is not set in system.cfg"
     fi
 
     ##########################################################################################################
@@ -958,8 +956,7 @@ set_log_storage_volatile() {
         echo "Skip making storage volatile as enable_volatile_logs is not set to 'Yes'."
         return
     fi
-    journal_mode="volatile"
-    changes_made=0
+    local journal_mode="volatile" changes_made=0 total_mem_mb journal_size
     if ! grep -q "Storage=$journal_mode" /etc/systemd/journald.conf; then
         echo "Storage=$journal_mode not set in /etc/systemd/journald.conf; setting it."
         sudo sed -i 's/#Storage=.*/Storage='$journal_mode'/' /etc/systemd/journald.conf
@@ -1002,7 +999,8 @@ set_log_storage_volatile() {
 # If we're running off an SSD, we mount /expidite on the SSD.
 ##############################################################################################################
 create_mount() {
-    mountpoint="/expidite"
+    local mountpoint="/expidite" diags_mountpoint="/expidite-diags" spool_mountpoint="/expidite-spool"
+    local root_dev total_mem_mb mount_size fstab_entry
 
     # Create the mount point directory if it doesn't exist
     # We have to do this before we put it in fstab and call sudo mount -a, otherwise it will fail
@@ -1014,14 +1012,12 @@ create_mount() {
 
     # The diagnostics mountpoint is always on disk, so that it survives reboot. This is OK because its use is
     # very limited - only for when diagnostics are saved when rebooting as a recovery action.
-    diags_mountpoint="/expidite-diags"
     sudo mkdir -p $diags_mountpoint
     sudo chown -R $SERVICE_USER:$SERVICE_USER $diags_mountpoint
 
     # The spool directory is always on disk, so that data queued for upload survives reboot. It is only
     # written to during network outages, under memory pressure and at shutdown, so the SD-card wear from
     # normal operation is negligible.
-    spool_mountpoint="/expidite-spool"
     sudo mkdir -p $spool_mountpoint
     sudo chown -R $SERVICE_USER:$SERVICE_USER $spool_mountpoint
 
@@ -1091,7 +1087,7 @@ configure_swap() {
     # Older installer versions masked swap.target, which would also stop zram swap from being activated.
     sudo systemctl unmask swap.target || true
 
-    swap_dropin="/etc/rpi/swap.conf.d/90-expidite.conf"
+    local swap_dropin="/etc/rpi/swap.conf.d/90-expidite.conf"
     if ! grep -qs "^Mechanism=zram$" "$swap_dropin"; then
         sudo mkdir -p /etc/rpi/swap.conf.d
         printf '[Main]\nMechanism=zram\n' | sudo tee "$swap_dropin" > /dev/null
@@ -1123,7 +1119,7 @@ write_unit_file() {
     fi
     sudo mkdir -p "$(dirname "$path")"
     if ! printf '%s\n' "$content" | sudo tee "$path" > /dev/null; then
-        warn "failed to write $path"
+        warn "Failed to write $path"
         return 2
     fi
     sudo systemctl daemon-reload
@@ -1144,11 +1140,11 @@ remove_unit() {
     # Stopping a service that is not running succeeds. If the stop fails, keep the file, so that the next run
     # finds the service and tries again.
     if ! sudo systemctl stop "$name"; then
-        warn "failed to stop $name; leaving it for the next run to try again."
+        warn "Failed to stop $name; leaving it for the next run to try again."
         return 1
     fi
     # A failed disable leaves only a link to the removed file, which systemd cannot start.
-    sudo systemctl disable "$name" || warn "failed to disable $name"
+    sudo systemctl disable "$name" || warn "Failed to disable $name"
     sudo rm -f "$path"
     sudo systemctl daemon-reload
     echo "$name removed."
@@ -1239,8 +1235,9 @@ enable_bluetooth() {
 # The device_id is the wlan0 mac address with the colons removed
 ##############################################################################################################
 set_hostname() {
+    local mac_address device_id new_hostname current_hostname
     if [ ! -f /sys/class/net/wlan0/address ]; then
-        echo "Error: wlan0 interface not found."
+        warn "wlan0 interface not found; hostname not set."
         return 1
     fi
     mac_address=$(cat /sys/class/net/wlan0/address)
@@ -1293,16 +1290,15 @@ alias_bcli() {
 # on a device with no connectivity.
 ##############################################################################################################
 wait_for_ntp_sync() {
-    MAX_WAIT=60
-    WAITED=0
+    local max_wait=60 waited=0
 
     until [ -f /run/systemd/timesync/synchronized ]; do
-        if [ "$WAITED" -ge "$MAX_WAIT" ]; then
-            echo "WARNING: NTP sync timed out after ${MAX_WAIT}s, continuing anyway"
+        if [ "$waited" -ge "$max_wait" ]; then
+            warn "NTP sync timed out after ${max_wait}s, continuing anyway"
             break
         fi
         sleep 2
-        WAITED=$((WAITED + 2))
+        waited=$((waited + 2))
     done
 }
 
@@ -1442,11 +1438,12 @@ verify_expidite_install() {
     } > "$FLAGS_DIR/install_verification_failed"
     sync
 
-    echo "!!! INSTALL VERIFICATION FAILED !!!"
-    echo "The installed expidite package is present but not usable:"
-    echo "$EXPIDITE_IMPORT_RESULT"
-    echo "Suppressing the pending reboot and leaving expidite.service stopped."
-    echo "The next installer run will repair it; if this run was triggered by cron, reboot to trigger one."
+    # The most serious problem the installer survives, so make it stand out in the log.
+    warn "!!! INSTALL VERIFICATION FAILED !!!
+The installed expidite package is present but not usable:
+$EXPIDITE_IMPORT_RESULT
+Suppressing the pending reboot and leaving expidite.service stopped.
+The next installer run will repair it; if this run was triggered by cron, reboot to trigger one."
     return 1
 }
 
@@ -1475,7 +1472,7 @@ auto_start_if_requested() {
             if sudo systemctl start expidite.service; then
                 echo "Expidite RpiCore started (or already running)."
             else
-                warn "systemctl start expidite.service failed; check 'journalctl -u expidite'"
+                warn "Failed to start expidite.service; check 'journalctl -u expidite'"
             fi
         fi
     else
@@ -1498,7 +1495,7 @@ auto_start_if_requested() {
             if sudo systemctl start expidite-management.service; then
                 echo "Expidite Management Service started (or already running)."
             else
-                warn "failed to start expidite-management.service; check 'journalctl -u expidite-management'"
+                warn "Failed to start expidite-management.service; check 'journalctl -u expidite-management'"
             fi
         fi
     else
@@ -1517,7 +1514,7 @@ make_persistent() {
         # there by hand, which never gets updated.
         local installer="$SCRIPTS_DIR/rpi_installer.sh"
         if [ ! -f "$installer" ]; then
-            echo "Error: $installer not found; leaving crontab unchanged."
+            warn "$installer not found; leaving crontab unchanged."
             return 1
         fi
 
@@ -1528,7 +1525,7 @@ make_persistent() {
             echo "@reboot /bin/bash $installer reboot"
             echo "0 2 * * 1 /bin/bash $installer os_update"
         } | crontab -; then
-            warn "failed to update crontab"
+            warn "Failed to update crontab"
             return 1
         fi
         echo "Script added to crontab to run on reboot and at 2am Monday morning."
@@ -1555,8 +1552,8 @@ install_leds_service() {
         local led_script="$SCRIPTS_DIR/led_control.py"
         local written
         if [ ! -f "$led_script" ]; then
-            echo "Error: led_control.py script not found in $SCRIPTS_DIR/"
-            return
+            warn "led_control.py script not found in $SCRIPTS_DIR/"
+            return 1
         fi
         # led_control.py uses only the standard library, so it runs with the system Python.
         write_unit_file /etc/systemd/system/led-manager.service << EOF
@@ -1581,7 +1578,7 @@ EOF
         fi
         # Does nothing if the service is already enabled and running.
         if ! sudo systemctl enable --now led-manager.service; then
-            warn "failed to enable and start led-manager.service; the next run tries again."
+            warn "Failed to enable and start led-manager.service; the next run tries again."
             return 1
         fi
         echo "led-manager.service is enabled and running."
@@ -1611,7 +1608,7 @@ EOF
 ##############################################################################################################
 acquire_installer_lock() {
     if ! command -v flock >/dev/null 2>&1; then
-        warn "flock not available; proceeding without an installer lock."
+        warn "The flock command is not available; proceeding without an installer lock."
         return 0
     fi
 
@@ -1664,7 +1661,7 @@ check_reboot_loop() {
     fi
     count=$(quick_reboot_count)
     if [ "$count" -ge "$MAX_QUICK_REBOOTS" ]; then
-        warn "the installer has rebooted this device $count times in a row, each less than an hour" \
+        warn "The installer has rebooted this device $count times in a row, each less than an hour" \
             "after the one before. Disabling automatic reboots."
         echo "REBOOT_DISABLED" > "$REBOOTS_DISABLED_FLAG"
         # This flag is the last line of defence against a reboot loop, and the loop it stops is exactly what
@@ -1719,7 +1716,7 @@ reboot_if_required() {
     "$VENV_PYTHON" "$SCRIPTS_DIR/boot_history.py" record-request \
         "rpi_installer requested reboot #$count"
     if ! sudo reboot; then
-        warn "reboot command failed."
+        warn "Reboot command failed."
     fi
 }
 
