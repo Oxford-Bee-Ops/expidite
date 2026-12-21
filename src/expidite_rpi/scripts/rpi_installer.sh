@@ -700,17 +700,62 @@ install_ufw() {
 }
 
 ##############################################################################################################
+# Install a package from a git branch with pip, if the branch has a new commit since the last install.
+#
+# install_if_changed NAME REMOTE_HASH PIP_URL HASH_FILE
+#
+# REMOTE_HASH is the branch's head commit, from `git ls-remote`; it is empty if GitHub could not be reached or
+# the branch does not exist. HASH_FILE holds the commit last installed. A new install always installs.
+# PIP_HEAL_ARGS, set by heal_broken_install, are passed to pip.
+#
+# HASH_FILE is written only after a successful install. Written after a failed one, it would tell every later
+# run that a version we never installed is present, so the install would never be retried; that is how four
+# devices once stayed broken across every reboot.
+#
+# A failed install does not stop the installer: it can be a transient network failure, and the rest of the
+# installer should still run. Returns 0 if it installed the package, 1 if the package was up to date, 2 if
+# it could not install it.
+##############################################################################################################
+install_if_changed() {
+    local name=$1 remote_hash=$2 pip_url=$3 hash_file=$4 local_hash=""
+
+    if [ -z "$remote_hash" ]; then
+        warn "Could not get the latest commit of $name (GitHub unreachable, or no such branch); not installing."
+        return 2
+    fi
+    if [ -f "$hash_file" ]; then
+        local_hash=$(<"$hash_file")
+    fi
+    if [ "$remote_hash" == "$local_hash" ] && [ "$new_install" != "yes" ]; then
+        echo "$name is up to date at commit $remote_hash; not installing."
+        return 1
+    fi
+
+    echo "Installing $name at commit $remote_hash (last installed: ${local_hash:-none})."
+    if ! pip_install "${PIP_HEAL_ARGS[@]}" "$pip_url"; then
+        echo "Failed to install $name; hash NOT updated, so the next run tries again."
+        return 2
+    fi
+    echo "$remote_hash" > "$hash_file"
+    # pip_install has already flushed the package. This flush stops a power cut leaving a hash that says
+    # "installed" for a package that never reached the SD card.
+    sync
+    echo "$name installed; hash updated."
+}
+
+##############################################################################################################
 # Install expidite's RpiCore
 ##############################################################################################################
 install_expidite() {
-    EXP_HASH_FILE="$HOME/.expidite/flags/expidite-repo-last-hash"
+    local hash_file="$HOME/.expidite/flags/expidite-repo-last-hash"
+    local repo_url="https://github.com/oxford-bee-ops/expidite.git"
+    local current_version updated_version
     current_version=$(pip show expidite | grep Version)
     echo "Current version: $current_version"
 
-    # If the current version is blank, remove any existing EXP_HASH_FILE which might be left over
-    # from a previous installation
+    # If expidite is not installed, remove any hash left over from a previous installation.
     if [ -z "$current_version" ]; then
-        rm -f "$EXP_HASH_FILE"
+        rm -f "$hash_file"
     fi
 
     # If git doesn't exist, then the previous OS update failed part way through; re-run it.
@@ -719,81 +764,39 @@ install_expidite() {
         run_step install_os_packages "Install OS packages"
     fi
 
-    ##########################################################################################################
-    # We don't return exit code 1 if the install fails, because we want to continue with the rest of the
-    # script and this can happen due to transient network issues causing github.com name resolution to fail.
-    ##########################################################################################################
-    # 1. Get remote HEAD commit hash (using HTTPS since expidite is a public repository)
-    EXP_REMOTE_HASH=$(git ls-remote "https://github.com/oxford-bee-ops/expidite.git" "refs/heads/$expidite_git_branch" | awk '{print $1}')
-    if [ -z "$EXP_REMOTE_HASH" ]; then
-        warn "Branch '$expidite_git_branch' does not exist in the repository, or GitHub is unreachable."
-    fi
+    # expidite is a public repository, so HTTPS needs no key.
+    EXP_REMOTE_HASH=$(git ls-remote "$repo_url" "refs/heads/$expidite_git_branch" | awk '{print $1}')
 
-    # 1a. Repair a previously-failed install before the hash comparison below can short-circuit it. Placed
-    # after the ls-remote because it needs EXP_REMOTE_HASH.
+    # Repair a previously-failed install before install_if_changed's hash comparison can short-circuit it.
+    # Placed after the ls-remote because it needs EXP_REMOTE_HASH.
     heal_broken_install
 
-    # 2. Load last-installed hash (if any)
-    if [[ -f "$EXP_HASH_FILE" ]]; then
-        EXP_LOCAL_HASH=$(<"$EXP_HASH_FILE")
-    else
-        EXP_LOCAL_HASH=""
-    fi
-
-    # 3. Compare and install only if changed (or if [ "$new_install" == "yes" ])
-    if [[ "$EXP_REMOTE_HASH" != "$EXP_LOCAL_HASH" || "$new_install" == "yes" ]]; then
-        echo "Detected new commit $EXP_REMOTE_HASH on branch $expidite_git_branch."
-        exp_install_success="false"
-        if pip_install "${PIP_HEAL_ARGS[@]}" \
-                "git+https://github.com/oxford-bee-ops/expidite.git@$expidite_git_branch"; then
-            exp_install_success="true"
-        else
-            echo "Failed to install Expidite"
-        fi
-
+    # A failed install flags no reboot: rebooting cannot fix a failed download, and doing so on every run is
+    # exactly the cyclical reboot we are trying to prevent.
+    if install_if_changed "expidite ($expidite_git_branch)" "$EXP_REMOTE_HASH" \
+            "git+$repo_url@$expidite_git_branch" "$hash_file"; then
         updated_version=$(pip show expidite | grep Version)
+        echo "Expidite is now $updated_version"
+        # We store the updated_version in the flags directory for later use in logging
+        echo "$updated_version" > "$HOME/.expidite/expidite_code_version"
 
-        # Only cache the hash if the install actually succeeded. The hash file is what makes every later run
-        # skip this block ("No changes detected"), so writing it after a failed install tells all future runs
-        # that a version we never installed is present - the failure is not merely swallowed, it is recorded
-        # as a success and can never be retried. install_user_code_from_git_clone already guards its hash
-        # write this way; this one did not, and that is why four devices stayed broken across every reboot.
-        if [ "$exp_install_success" == "true" ]; then
-            echo "Expidite installed successfully. Now version: $updated_version"
-
-            # We store the updated_version in the flags directory for later use in logging
-            echo "$updated_version" > "$HOME/.expidite/expidite_code_version"
-            echo "$EXP_REMOTE_HASH" > "$EXP_HASH_FILE"
-            sync
-
-            # If the version has changed, we need to set a flag so we reboot at the end of the script
-            if [ "$current_version" != "$updated_version" ]; then
-                echo "Expidite version has changed from $current_version to $updated_version. Reboot required."
-                # Set a flag to indicate that a reboot is required
-                flag_reboot_required
-            elif [ "$EXPIDITE_HEAL_ACTIVE" == "yes" ]; then
-                # A repair reinstalls the *same* version, so the check above never fires - yet a repair needs
-                # the reboot more than a version bump does. heal_broken_install deleted and recreated
-                # site-packages/expidite_rpi underneath a running system: expidite-management.service is not
-                # stopped by this script and has been importing from that directory, so it is now holding
-                # module objects whose files were removed. Only a reboot gets every process onto the new
-                # files.
-                #
-                # This cannot loop. The reboot is flagged only after a *successful* reinstall, and a
-                # successful reinstall means the next run's precondition check passes, so it does not heal
-                # and does not flag another reboot. Exactly one reboot, with the cyclical-reboot guard still
-                # underneath it as a backstop.
-                echo "Expidite was repaired at the same version ($updated_version). Reboot required."
-                flag_reboot_required
-            fi
-        else
-            echo "Install failed; hash NOT updated, so this install will be retried on the next run."
-            echo "Current version remains: $updated_version"
-            # Deliberately no reboot flag: rebooting cannot fix a failed download, and doing so on every run
-            # is exactly the cyclical reboot we are trying to prevent.
+        if [ "$current_version" != "$updated_version" ]; then
+            echo "Expidite version has changed from $current_version to $updated_version. Reboot required."
+            flag_reboot_required
+        elif [ "$EXPIDITE_HEAL_ACTIVE" == "yes" ]; then
+            # A repair reinstalls the *same* version, so the check above never fires - yet a repair needs the
+            # reboot more than a version bump does. heal_broken_install deleted and recreated
+            # site-packages/expidite_rpi underneath a running system: expidite-management.service is not
+            # stopped by this script and has been importing from that directory, so it is now holding module
+            # objects whose files were removed. Only a reboot gets every process onto the new files.
+            #
+            # This cannot loop. The reboot is flagged only after a *successful* reinstall, and a successful
+            # reinstall means the next run's precondition check passes, so it does not heal and does not flag
+            # another reboot. Exactly one reboot, with the cyclical-reboot guard still underneath it as a
+            # backstop.
+            echo "Expidite was repaired at the same version ($updated_version). Reboot required."
+            flag_reboot_required
         fi
-    else
-        echo "No changes detected on branch $expidite_git_branch. Skipping install."
     fi
 
     # Make sure the rpi_installer.sh script is executable
@@ -913,6 +916,9 @@ install_user_code_from_package() {
 # Install user's code using `git clone` of either a private or public repository.
 ##############################################################################################################
 install_user_code_from_git_clone() {
+    local use_ssh fixed_git_repo_url project_name current_version updated_version remote_hash pip_url rc
+    local hash_file="$HOME/.expidite/flags/user-repo-last-hash"
+
     if [ -z "$my_git_repo_url" ] || [ -z "$my_git_branch" ]; then
         stop "Error: my_git_repo_url or my_git_branch is not set in system.cfg"
     fi
@@ -961,19 +967,15 @@ install_user_code_from_git_clone() {
     echo "Git Repository URL: $fixed_git_repo_url (using $([ "$use_ssh" == "true" ] && echo "SSH" || echo "HTTPS"))"
 
     ##########################################################################################################
-    # Do the Git clone
-    ##########################################################################################################
     # [Re-]install the latest version of the user's code in the virtual environment
-    # Extract the project name from the URL
+    ##########################################################################################################
     project_name=$(get_pip_package_name "$my_git_repo_url")
     current_version=$(pip show "$project_name" 2>/dev/null | grep Version)
-
-    HASH_FILE="$HOME/.expidite/flags/user-repo-last-hash"
 
     # On a fresh install, clear any stale hash. If version lookup fails for an existing install,
     # keep the hash so we don't force reinstall/reboot loops.
     if [ "$new_install" == "yes" ] && [ -z "$current_version" ]; then
-        rm -f "$HASH_FILE"
+        rm -f "$hash_file"
         echo "Fresh install detected; cleared cached user repo hash."
     elif [ -z "$current_version" ]; then
         warn "Could not determine installed version for '$project_name' via pip show."
@@ -982,69 +984,21 @@ install_user_code_from_git_clone() {
         echo "Current version: $current_version"
     fi
 
-    # 1. Get remote HEAD commit hash using the URL fixed for SSH or HTTPS above
-    REMOTE_HASH=$(git ls-remote "$fixed_git_repo_url" "refs/heads/$my_git_branch" | awk '{print $1}')
-
-    # 2. Load last-installed hash (if any)
-    if [[ -f "$HASH_FILE" ]]; then
-        LOCAL_HASH=$(<"$HASH_FILE")
+    remote_hash=$(git ls-remote "$fixed_git_repo_url" "refs/heads/$my_git_branch" | awk '{print $1}')
+    if [ "$use_ssh" == "true" ]; then
+        # pip needs ssh://git@github.com/owner/repo.git, not git@github.com:owner/repo.git.
+        pip_url="git+ssh://${fixed_git_repo_url/github.com:/github.com/}@$my_git_branch"
     else
-        LOCAL_HASH=""
+        pip_url="git+$fixed_git_repo_url@$my_git_branch"
     fi
-    echo "Remote and local hashes: $REMOTE_HASH $LOCAL_HASH"
 
-    # 3. Compare and install only if changed (or if [ "$new_install" == "yes" ])
-    if [[ "$REMOTE_HASH" != "$LOCAL_HASH" || "$new_install" == "yes" ]]; then
-        echo "Detected new commit $REMOTE_HASH on branch $my_git_branch."
-
-        # We don't return exit code 1 if the install fails, because we want to continue with the rest of the
-        # script and this can happen due to transient network issues causing github.com name resolution to
-        # fail.
-        install_success="false"
-
-        save_expidite_version
-
-        # Use appropriate URL scheme based on access method
-        if [ "$use_ssh" == "true" ]; then
-            # For SSH URLs, pip expects git+ssh:// format
-            # Convert git@github.com:owner/repo.git to ssh://git@github.com/owner/repo.git
-            ssh_url="${fixed_git_repo_url/github.com:/github.com/}"
-            pip_url="git+ssh://$ssh_url@$my_git_branch"
-            if pip_install "${PIP_HEAL_ARGS[@]}" "$pip_url"; then
-                install_success="true"
-            else
-                echo "Failed to install $pip_url"
-            fi
-        else
-            # For HTTPS URLs, pip expects git+ prefix
-            pip_url="git+$fixed_git_repo_url@$my_git_branch"
-            if pip_install "${PIP_HEAL_ARGS[@]}" "$pip_url"; then
-                install_success="true"
-            else
-                echo "Failed to install $pip_url"
-            fi
-        fi
-
-        restore_expidite_if_overridden
-
-        # Only cache the new hash if installation was successful
-        if [ "$install_success" == "true" ]; then
-            echo "$REMOTE_HASH" > "$HASH_FILE"
-            # Flushed for the same reason install_expidite flushes its hash: pip_install has already synced
-            # the package, and this sync is what stops a power cut recovering a filesystem where the hash
-            # says "installed" but the package it names never landed.
-            sync
-            echo "Installation complete; hash updated."
-
-            # Only set reboot flag if installation succeeded AND hash actually changed
-            echo "User's code hash has changed and installation succeeded. Reboot required."
-            flag_reboot_required
-        else
-            echo "Installation failed; hash NOT updated to prevent masking failures."
-            echo "No reboot will be triggered due to installation failure."
-        fi
-    else
-        echo "No changes on $my_git_branch ($REMOTE_HASH). Skipping install."
+    save_expidite_version
+    install_if_changed "$project_name ($my_git_branch)" "$remote_hash" "$pip_url" "$hash_file"
+    rc=$?
+    restore_expidite_if_overridden
+    if [ "$rc" -eq 0 ]; then
+        echo "User's code has changed and installed successfully. Reboot required."
+        flag_reboot_required
     fi
 
     # Re-resolve package name after install (may not have been installed before).
