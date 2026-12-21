@@ -481,7 +481,6 @@ trim_whitespace() {
 }
 
 export_system_cfg() {
-    [ -f "$HOME/.expidite/system.cfg" ] || stop "Error: system.cfg file is missing in $HOME/.expidite"
     dos2unix -q "$HOME/.expidite/system.cfg" || stop "Failed to convert system.cfg to Unix format"
     local key value
     # The || reads a last line that has no newline after it.
@@ -556,11 +555,6 @@ install_ssh_keys() {
         else
             echo "Error: Private key file $my_git_ssh_private_key_file does not exist in $HOME/.expidite"
             # This is not a fatal error (it may be intentional if a public repo), but we need to warn the user
-        fi
-
-        # Set up known_hosts for GitHub if it doesn't already exist
-        if ! ssh-keygen -F github.com > /dev/null; then
-            ssh-keyscan github.com >> "$HOME/.ssh/known_hosts"
         fi
 
         echo "SSH keys installed successfully."
@@ -718,9 +712,6 @@ install_expidite() {
         rm -f "$EXP_HASH_FILE"
     fi
 
-    # shellcheck source=/dev/null
-    source "$HOME/$venv_dir/bin/activate" || stop "Failed to activate virtual environment"
-
     # If git doesn't exist, then the previous OS update failed part way through; re-run it.
     if ! command -v git >/dev/null 2>&1; then
         echo "Git is not installed. Re-running OS package installation."
@@ -731,16 +722,14 @@ install_expidite() {
     # We don't return exit code 1 if the install fails, because we want to continue with the rest of the
     # script and this can happen due to transient network issues causing github.com name resolution to fail.
     ##########################################################################################################
-    # Check if the branch exists
-    if ! git ls-remote --heads https://github.com/oxford-bee-ops/expidite.git "$expidite_git_branch" > /dev/null; then
-        warn "Branch '$expidite_git_branch' does not exist in the repository."
-    fi
-
     # 1. Get remote HEAD commit hash (using HTTPS since expidite is a public repository)
     EXP_REMOTE_HASH=$(git ls-remote "https://github.com/oxford-bee-ops/expidite.git" "refs/heads/$expidite_git_branch" | awk '{print $1}')
+    if [ -z "$EXP_REMOTE_HASH" ]; then
+        warn "Branch '$expidite_git_branch' does not exist in the repository, or GitHub is unreachable."
+    fi
 
     # 1a. Repair a previously-failed install before the hash comparison below can short-circuit it. Placed
-    # after the ls-remote so the purge only happens once we know GitHub is reachable.
+    # after the ls-remote because it needs EXP_REMOTE_HASH.
     heal_broken_install
 
     # 2. Load last-installed hash (if any)
@@ -992,15 +981,8 @@ install_user_code_from_git_clone() {
         echo "Current version: $current_version"
     fi
 
-    # shellcheck source=/dev/null
-    source "$HOME/$venv_dir/bin/activate" || stop "Failed to activate virtual environment"
-
-    # 1. Get remote HEAD commit hash using the appropriate URL format
-    if [ "$use_ssh" == "true" ]; then
-        REMOTE_HASH=$(git ls-remote "$fixed_git_repo_url" "refs/heads/$my_git_branch" | awk '{print $1}')
-    else
-        REMOTE_HASH=$(git ls-remote "$fixed_git_repo_url" "refs/heads/$my_git_branch" | awk '{print $1}')
-    fi
+    # 1. Get remote HEAD commit hash using the URL fixed for SSH or HTTPS above
+    REMOTE_HASH=$(git ls-remote "$fixed_git_repo_url" "refs/heads/$my_git_branch" | awk '{print $1}')
 
     # 2. Load last-installed hash (if any)
     if [[ -f "$HASH_FILE" ]]; then
@@ -1371,8 +1353,6 @@ alias_bcli() {
     else
         echo "Alias for bcli already exists in .bashrc."
     fi
-    # shellcheck source=/dev/null
-    source ~/.bashrc
 }
 
 ##############################################################################################################
