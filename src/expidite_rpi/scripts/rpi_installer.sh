@@ -401,7 +401,7 @@ heal_broken_install() {
         # provision, and the run "repairs" a package that was never there: --force-reinstall --no-cache-dir
         # applied to both installs, re-fetching every pinned dependency with no cache to fall back on, plus
         # a reboot flagged as if a repair had happened, plus a log that reads like a damaged device.
-        echo "Expidite is not installed yet; nothing to repair (normal for a first install)."
+        echo "Expidite is not installed yet; nothing to repair (expected for a first install)."
         return 0
     elif ! expidite_imports_ok; then
         # Checking the live state, not just the flag, is what makes the repair happen in *this* run.
@@ -508,6 +508,12 @@ export_system_cfg() {
 TMP_FLAGS_DIR="/expidite/tmp/tmp_flags"
 set_leds_start() {
     if [ "$manage_leds" == "Yes" ]; then
+        # On a new install, create_mount has not made /expidite yet, and there is no LED service to read the
+        # status anyway.
+        if [ ! -d /expidite ]; then
+            echo "/expidite does not exist yet (expected for a first install); not setting LED status."
+            return
+        fi
         mkdir -p "$TMP_FLAGS_DIR" || warn "Failed to create flags directory"
         echo "red:blink:0.25" > "$TMP_FLAGS_DIR/LED_STATUS" || warn "Failed to set LED status"
     fi
