@@ -521,6 +521,8 @@ set_leds_start() {
 
 set_leds_end() {
     if [ "$manage_leds" == "Yes" ]; then
+        # On a new install, set_leds_start could not make this directory.
+        mkdir -p "$TMP_FLAGS_DIR" || warn "Failed to create flags directory"
         echo "red:on" > "$TMP_FLAGS_DIR/LED_STATUS" || warn "Failed to set LED status"
     fi
 }
@@ -1275,15 +1277,10 @@ set_hostname() {
         return 0
     fi
 
-    # Set the new hostname
-    echo "Setting hostname to $new_hostname..."
-    sudo hostnamectl set-hostname "$new_hostname" || stop "Failed to set hostname"
-
-    # Update /etc/hosts file
+    # Add the new hostname to /etc/hosts before changing it, and remove the old one after, because sudo
+    # complains whenever it can't look up the current hostname.
     if ! grep -q "$new_hostname" /etc/hosts; then
         echo "Updating /etc/hosts file..."
-        # Remove any line starting with "127.0.1.1"
-        sudo sed -i '/^127\.0\.1\.1/d' /etc/hosts
         # Insert the new hostname at the end of the file. Terminate the last line first: if /etc/hosts
         # does not end in a newline, our entry would be appended onto the end of that line.
         if [ -n "$(sudo tail -c1 /etc/hosts)" ]; then
@@ -1291,6 +1288,12 @@ set_hostname() {
         fi
         echo "127.0.1.1 $new_hostname" | sudo tee -a /etc/hosts > /dev/null
     fi
+
+    echo "Setting hostname to $new_hostname..."
+    sudo hostnamectl set-hostname "$new_hostname" || stop "Failed to set hostname"
+
+    # Remove any other line starting with "127.0.1.1"
+    sudo sed -i "/^127\\.0\\.1\\.1/{/$new_hostname/!d}" /etc/hosts
 }
 
 ##############################################################################################################
