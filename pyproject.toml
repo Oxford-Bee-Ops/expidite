@@ -14,7 +14,7 @@ authors = [
   {name = "Stuart", email = "stuart@bee-ops.com"},
 ]
 dependencies = [
-    "adafruit-blinka==10.5.0",
+    "adafruit-blinka==10.6.0",
     "adafruit-circuitpython-ahtx0==1.0.30",
     "adafruit-circuitpython-busdevice==5.2.17",
     "adafruit-circuitpython-bmp280==3.3.12",
